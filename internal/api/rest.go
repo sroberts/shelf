@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,24 @@ var openAPIDoc []byte
 // Authenticator says who made a request, or that nobody acceptable did.
 // The caller composes it: under Outpost's gateway a verified identity token,
 // otherwise HTTP Basic against shelf's own accounts.
-type Authenticator func(*http.Request) (user string, ok bool)
+type Authenticator func(*http.Request) (Caller, bool)
+
+// Caller is who made a request.
+type Caller struct {
+	// User is the shelf account, or the Outpost username under the gateway.
+	User string
+	// Outpost is true when User comes from the gateway's signed identity,
+	// so it names an Outpost user: the only kind a notification can reach.
+	Outpost bool
+}
+
+type callerKey struct{}
+
+// CallerFrom is who made the request ctx belongs to; zero for none.
+func CallerFrom(ctx context.Context) Caller {
+	c, _ := ctx.Value(callerKey{}).(Caller)
+	return c
+}
 
 // Server serves the REST API and the MCP endpoint.
 type Server struct {
@@ -125,11 +143,12 @@ func (s *Server) Mount(mux *http.ServeMux) {
 			// Book files and covers are served from the UI's own origin;
 			// a browser must take their declared type, not guess script.
 			w.Header().Set("X-Content-Type-Options", "nosniff")
-			user, ok := s.authenticate(w, r, rt.public)
+			c, ok := s.authenticate(w, r, rt.public)
 			if !ok {
 				return
 			}
-			rt.handle(s, w, r, user)
+			r = r.WithContext(context.WithValue(r.Context(), callerKey{}, c))
+			rt.handle(s, w, r, c.User)
 		})
 	}
 	// Anything else under /v1 is a JSON 404, not kosync's plain-text help.
@@ -137,24 +156,25 @@ func (s *Server) Mount(mux *http.ServeMux) {
 		writeError(w, http.StatusNotFound, "no such endpoint; see /v1/openapi.json")
 	})
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, ok := s.authenticate(w, r, false)
+		c, ok := s.authenticate(w, r, false)
 		if !ok {
 			return
 		}
-		s.serveMCP(w, r, user)
+		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, c))
+		s.serveMCP(w, r, c.User)
 	}))
 }
 
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, public bool) (string, bool) {
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, public bool) (Caller, bool) {
 	if public || s.auth == nil {
-		return "", true
+		return Caller{}, true
 	}
-	if user, ok := s.auth(r); ok {
-		return user, true
+	if c, ok := s.auth(r); ok {
+		return c, true
 	}
 	w.Header().Set("WWW-Authenticate", `Basic realm="`+strings.ReplaceAll(s.Realm, `"`, "")+`", charset="UTF-8"`)
 	writeError(w, http.StatusUnauthorized, "unauthorized")
-	return "", false
+	return Caller{}, false
 }
 
 func (s *Server) openAPI(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -342,7 +362,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		// detail after it does.
 		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), ErrBadRequest.Error()+": "))
 	default:
-		s.log.Error("api request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		s.log.ErrorContext(r.Context(), "api request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 	}
 }

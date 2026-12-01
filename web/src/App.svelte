@@ -214,7 +214,7 @@
     color: var(--muted);
     text-decoration: none;
     padding: 0.3rem 0.75rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     font-weight: 550;
     font-size: var(--text-meta);
     transition:
@@ -238,7 +238,7 @@
     width: 15rem;
     height: 2rem;
     padding: 0 0.35rem 0 0.7rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--tile);
     color: var(--muted);
     transition:
@@ -413,7 +413,7 @@
   }
 
   .toast.error {
-    background: var(--danger);
-    color: var(--ground);
+    background: var(--danger-plate);
+    color: var(--on-danger);
   }
 </style>

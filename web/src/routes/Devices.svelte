@@ -553,7 +553,7 @@
     line-height: 1.5;
     color: var(--ink-2);
     background: var(--tile-2);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     padding: 0 0.5rem;
   }
 
@@ -709,7 +709,7 @@
     font-size: 0.8rem;
     font-weight: 650;
     padding: 0.1rem 0.6rem;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--tile-2);
     color: var(--ink-2);
     white-space: nowrap;
@@ -815,12 +815,12 @@
   }
 
   .btn.danger.solid {
-    background: var(--danger);
-    color: var(--ground);
+    background: var(--danger-plate);
+    color: var(--on-danger);
   }
 
   .btn.danger.solid:hover {
-    background: color-mix(in srgb, var(--danger) 85%, var(--ink));
+    background: color-mix(in srgb, var(--danger-plate) 85%, var(--ink));
   }
 
   .doomed {

@@ -108,9 +108,10 @@ func newRealFixture(t *testing.T) *realFixture {
 		StageDir:       filepath.Join(dir, "stage"),
 		Sync:           syncSvc,
 	}
-	auth := func(r *http.Request) (string, bool) {
+	auth := func(r *http.Request) (Caller, bool) {
 		u, p, ok := r.BasicAuth()
-		return u, ok && u == "reader" && p == "pw"
+		// X-Test-Outpost stands in for a verified gateway identity.
+		return Caller{User: u, Outpost: r.Header.Get("X-Test-Outpost") != ""}, ok && u == "reader" && p == "pw"
 	}
 	mux := http.NewServeMux()
 	srv := NewServer(svc, auth, nil)

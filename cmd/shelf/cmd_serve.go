@@ -23,6 +23,7 @@ import (
 	"github.com/sroberts/shelf/internal/mailbox"
 	"github.com/sroberts/shelf/internal/opds"
 	"github.com/sroberts/shelf/internal/outpost"
+	"github.com/sroberts/shelf/internal/push"
 	"github.com/sroberts/shelf/internal/ui"
 )
 
@@ -119,19 +120,19 @@ var cmdServe = &command{
 		// HTTP Basic. One account works everywhere, except one the reader
 		// registered itself (see below).
 		identify := gatewayIdentity(env, logger)
-		authenticate := func(r *http.Request) (string, bool) {
+		authenticate := func(r *http.Request) (api.Caller, bool) {
 			if identify != nil {
 				if user, ok := identify(r); ok {
-					return user, true
+					return api.Caller{User: user, Outpost: true}, true
 				}
 			}
 			user, password, ok := r.BasicAuth()
 			if !ok || !limiter.Allowed(r) {
-				return "", false
+				return api.Caller{}, false
 			}
 			if store.CheckPassword(user, password) != nil {
 				limiter.Failed(r)
-				return "", false
+				return api.Caller{}, false
 			}
 			limiter.Succeeded(r)
 			// Only admin accounts get the UI, API and MCP, which upload,
@@ -141,11 +142,11 @@ var cmdServe = &command{
 			// syncs progress: its password is typed on the reader and may
 			// cross the internet through Funnel, so it must not open more.
 			if admin, err := store.IsAdmin(user); err != nil || !admin {
-				logger.Info("reader account refused outside progress sync and the catalog",
+				logger.InfoContext(r.Context(), "reader account refused outside progress sync and the catalog",
 					"username", user, "remote", kosync.ClientIP(r))
-				return "", false
+				return api.Caller{}, false
 			}
-			return user, true
+			return api.Caller{User: user}, true
 		}
 
 		var catalogPath string
@@ -226,6 +227,9 @@ var cmdServe = &command{
 		}
 		apiSrv.Mount(root)
 
+		// Notifications (spec §17): set only under the login gateway.
+		pushClient := push.FromEnv()
+
 		// Mail (spec §16): newsletters sent to shelf's addresses become books.
 		var poller *mailbox.Poller
 		if !*noMail {
@@ -254,7 +258,7 @@ var cmdServe = &command{
 		// credentials for every API call the page then makes, where a 401
 		// from a script would leave it with nothing to show. Under the
 		// gateway the browser arrives already signed in.
-		webUI := ui.Handler(logger)
+		webUI := ui.Handler(logger, identify != nil)
 		root.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, ok := authenticate(r); !ok {
 				w.Header().Set("WWW-Authenticate", `Basic realm="`+strings.ReplaceAll(catalogTitle(cfg), `"`, "")+`", charset="UTF-8"`)
@@ -266,7 +270,7 @@ var cmdServe = &command{
 
 		httpSrv := &http.Server{
 			Addr:              listen,
-			Handler:           outpost.SameOrigin(root),
+			Handler:           outpost.WithRequestID(outpost.SameOrigin(root)),
 			ReadHeaderTimeout: 10 * time.Second,
 			// The device is on Wi-Fi and can be slow; these are generous but
 			// still bounded, so a stalled connection cannot hold a slot open
@@ -291,7 +295,8 @@ var cmdServe = &command{
 				"registration", srv.AllowRegistration,
 				"gateway", env.Gateway,
 				"ai", classifier != nil,
-				"mail", poller != nil)
+				"mail", poller != nil,
+				"notifications", pushClient != nil)
 		} else {
 			printServerBanner(ln.Addr(), store.Path(), srv.AllowRegistration, catalogPath)
 		}
@@ -312,6 +317,13 @@ var cmdServe = &command{
 			configFile = cfg.Paths.ConfigFile()
 		}
 		svc.Sync = api.NewSyncService(bgCtx, cfg, configFile)
+		svc.Sync.Log = logger
+		// Notifications (spec §17), when Outpost gives shelf any: a sync
+		// tells whoever started it how it went. A nil *push.Client must not
+		// become a non-nil Notifier, so it is assigned only when present.
+		if pushClient != nil {
+			svc.Sync.Push = pushClient
+		}
 		defer svc.Sync.Wait()
 		apiSrv.Info.Features = api.Features{
 			AI: classifier != nil, Mail: poller != nil, OPDS: catalogPath != "",
@@ -418,16 +430,18 @@ func loopback(port int) string { return net.JoinHostPort("127.0.0.1", strconv.It
 //
 // Under Outpost, one JSON object per line with no timestamp: Outpost stamps
 // every line itself and reads the level and message from these keys (spec §7).
-// Run by hand, the human-readable text format on stderr, as before.
+// Run by hand, the human-readable text format on stderr, as before. Either
+// way a line logged with a request's context carries the gateway's
+// request_id, so it can be matched to the gateway's own log (spec §3).
 func serveLogger(env outpost.Env, verbose bool) *slog.Logger {
 	level := slog.LevelInfo
 	if verbose {
 		level = slog.LevelDebug
 	}
 	if env.Supervised() {
-		return slog.New(outpostLogHandler(os.Stdout, level))
+		return slog.New(outpost.LogHandler(outpostLogHandler(os.Stdout, level)))
 	}
-	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	return slog.New(outpost.LogHandler(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 }
 
 // outpostLogHandler writes the JSON lines Outpost parses, minus the time.
@@ -463,7 +477,7 @@ func gatewayIdentity(env outpost.Env, logger *slog.Logger) func(*http.Request) (
 		id, err := v.VerifyRequest(r)
 		if err != nil {
 			if !errors.Is(err, outpost.ErrNoToken) {
-				logger.Warn("identity token rejected", "err", err, "path", r.URL.Path)
+				logger.WarnContext(r.Context(), "identity token rejected", "err", err, "path", r.URL.Path)
 			}
 			return "", false
 		}

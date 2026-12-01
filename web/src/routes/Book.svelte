@@ -497,7 +497,7 @@
     align-items: center;
     gap: 0.15rem;
     background: var(--tile);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     padding: 0.2rem 0.25rem 0.2rem 0.85rem;
     font-size: var(--text-meta);
     font-weight: 550;

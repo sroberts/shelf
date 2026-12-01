@@ -29,7 +29,7 @@ func TestHandler(t *testing.T) {
 		"sw.js":                {Data: []byte("self.x=1")},
 		"manifest.webmanifest": {Data: []byte(`{"name":"Shelf"}`)},
 	}
-	h := newHandler(dist, slog.New(slog.DiscardHandler))
+	h := newHandler(dist, slog.New(slog.DiscardHandler), false)
 
 	const immutable = "public, max-age=31536000, immutable"
 	const html = "text/html; charset=utf-8"
@@ -81,7 +81,7 @@ func TestHandler(t *testing.T) {
 
 func TestHandlerNotBuilt(t *testing.T) {
 	var logs bytes.Buffer
-	h := newHandler(fstest.MapFS{}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	h := newHandler(fstest.MapFS{}, slog.New(slog.NewJSONHandler(&logs, nil)), false)
 	for _, target := range []string{"/", "/books/1"} {
 		rec := serve(t, h, "GET", target)
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "npm run build") {
@@ -106,9 +106,36 @@ func TestDistEmbedded(t *testing.T) {
 	if _, err := fs.Stat(files, "dist/index.html"); err != nil {
 		t.Fatalf("dist/index.html is not embedded: %v", err)
 	}
-	rec := serve(t, Handler(slog.New(slog.DiscardHandler)), "GET", "/")
+	rec := serve(t, Handler(slog.New(slog.DiscardHandler), false), "GET", "/")
 	body, _ := io.ReadAll(rec.Body)
 	if rec.Code != 200 || bytes.Contains(body, []byte("isn't built")) {
 		t.Fatalf("GET / = %d, want the built index.html", rec.Code)
+	}
+}
+
+// Under the gateway the Outpost theme is linked ahead of shelf's own
+// stylesheet, since shelf's tokens read its --op-* properties; standalone it is
+// not linked at all, because nothing serves it there.
+func TestOutpostThemeLinkedFirst(t *testing.T) {
+	page := `<!doctype html><html><head><meta charset="utf-8"><title>shelf</title>` +
+		`<link rel="stylesheet" crossorigin href="/assets/index-abc.css"></head><body></body></html>`
+	dist := fstest.MapFS{"index.html": {Data: []byte(page)}}
+
+	themed := serve(t, newHandler(dist, slog.New(slog.DiscardHandler), true), "GET", "/").Body.String()
+	theme := strings.Index(themed, `<link rel="stylesheet" href="/.outpost/theme.css">`)
+	own := strings.Index(themed, `href="/assets/index-abc.css"`)
+	if theme < 0 || own < 0 || theme > own {
+		t.Fatalf("theme link missing or after shelf's stylesheet:\n%s", themed)
+	}
+
+	plain := serve(t, newHandler(dist, slog.New(slog.DiscardHandler), false), "GET", "/").Body.String()
+	if strings.Contains(plain, ThemeCSS) {
+		t.Errorf("standalone page links the Outpost theme:\n%s", plain)
+	}
+
+	// With no stylesheet of its own, the link still lands inside the head.
+	bare := string(linkTheme([]byte("<html><head><title>x</title></head><body></body></html>")))
+	if !strings.Contains(bare, `href="/.outpost/theme.css"></head>`) {
+		t.Errorf("theme link not placed before </head>: %s", bare)
 	}
 }

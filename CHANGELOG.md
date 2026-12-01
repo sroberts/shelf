@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Under Outpost (spec v0.9.11), a sync started from the web UI or MCP notifies the person who started it when it finishes or fails, through Outpost's push notifications. Previews and cancelled syncs send nothing, and the text carries only the reader's name and counts.
+- The web UI wears the operator's Outpost theme behind the login gateway, with the Showroom design as its fallback everywhere else. Light and dark follow the theme's mode, including a theme fixed to dark on a device set to light.
+- Log lines about a request carry the gateway's `X-Outpost-Request-Id` as `request_id`, and so do the log lines of a sync that request started.
+
+### Changed
+- An identity token is bound to shelf by its `svc` claim. `aud` is checked only when Outpost gives no `OUTPOST_SERVICE`, so shelf keeps working when Tailscale renames its node.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

@@ -100,9 +100,10 @@ func newFixture(t *testing.T) *fixture {
 		SaveShelves:   func() error { return db.SaveShelves(shelves) },
 		ReloadShelves: func() error { return db.LoadShelves(shelves) },
 	}
-	auth := func(r *http.Request) (string, bool) {
+	auth := func(r *http.Request) (Caller, bool) {
 		u, p, ok := r.BasicAuth()
-		return u, ok && u == "reader" && p == "pw"
+		// X-Test-Outpost stands in for a verified gateway identity.
+		return Caller{User: u, Outpost: r.Header.Get("X-Test-Outpost") != ""}, ok && u == "reader" && p == "pw"
 	}
 	mux := http.NewServeMux()
 	NewServer(svc, auth, nil).Mount(mux)

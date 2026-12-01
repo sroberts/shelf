@@ -133,7 +133,7 @@ Shelf edits made through either one are written to `shelves.toml`. If that write
 
 ### Running under Outpost
 
-shelf follows the [Outpost service spec](https://github.com/sroberts/outpost/blob/v0.9.4/outpost-service-spec.md) (revision v0.9.4), and ships an `outpost.toml`, so it can be installed with:
+shelf follows the [Outpost service spec](https://github.com/sroberts/outpost/blob/v0.9.11/outpost-service-spec.md) (revision v0.9.11), and ships an `outpost.toml`, so it can be installed with:
 
 ```sh
 outpost add https://github.com/sroberts/shelf
@@ -144,11 +144,13 @@ When `OUTPOST_STORAGE_DIR` is set, `shelf serve`:
 - listens on `127.0.0.1:$OUTPOST_PORT` (or `--port`), and refuses to start without a port rather than falling back to binding every interface;
 - keeps all of its state, including the config file, index, `shelves.toml`, `progress.db`, and the default library (`$OUTPOST_STORAGE_DIR/library`), inside the storage directory, so `outpost backup` and `outpost restore` cover everything. `--library` or `library_root` in `$OUTPOST_STORAGE_DIR/config/config.toml` can point it elsewhere, but a library outside storage is not backed up;
 - logs one JSON object per line to stdout, with `level` and `msg`, and reports a fatal error as a JSON line on stderr before exiting non-zero;
-- exits within ten seconds of SIGTERM.
+- exits within ten seconds of SIGTERM;
+- adds the gateway's `X-Outpost-Request-Id` to its log lines as `request_id`, including the log lines of a sync that request started, so one request can be followed from Outpost's log into shelf's.
 
 If Outpost gives shelf its models and mail, `shelf serve` also uses them. Both are optional: without them, or with `--no-ai` / `--no-mail`, it serves exactly as before.
 
 - **AI models (`OUTPOST_AI_URL`):** each book is classified into a genre once, by the System 1 model, in the background. Genres show up in the API and MCP, and you can filter by them. Answers are kept in `data/ai.db` inside storage and are never requested twice, not even after the index is rebuilt. When the LLM is available it also writes a short description for each newsletter imported from mail. If a model is unavailable or not assigned to shelf, shelf carries on without it.
+- **Notifications (`OUTPOST_PUSH_URL`):** when a sync started from the web UI or MCP finishes or fails, the person who started it gets a notification on the devices where they turned Outpost notifications on. It says only the reader's name and how many books were sent or removed, since it shows on a lock screen; tapping it opens **Readers**. Previews and cancelled syncs send nothing.
 - **Mail (`OUTPOST_MAIL_URL`):** mail sent to shelf's addresses (for example `you+shelf@gmail.com`, or an alias you make for one newsletter) becomes an EPUB in the library under `Mail/<sender>/`, titled with the date and subject, and is then deleted from Outpost's mailbox. That way newsletters reach the reader through the catalog or `shelf sync`. Outpost keeps no attachments, so only the text comes through. A message delivered twice is imported once.
 
 To manage accounts or import books, run the CLI against the same storage directory:
@@ -157,6 +159,8 @@ To manage accounts or import books, run the CLI against the same storage directo
 OUTPOST_STORAGE_DIR=~/.outpost/data/shelf shelf user add --generate x4
 OUTPOST_STORAGE_DIR=~/.outpost/data/shelf shelf import ~/Downloads/*.epub
 ```
+
+The web UI wears the Outpost theme when it runs behind the login gateway. It takes the operator's colours, fonts and corners from `/.outpost/theme.css`, and keeps its own look, light and dark, everywhere else. Book covers keep their own colours under any theme.
 
 **With the login gateway on** (`OUTPOST_AUTH=gateway`), a browser that has signed in to Outpost can open the catalog without a second password. shelf verifies the signed `X-Outpost-Identity` token against `OUTPOST_JWKS_URL`, and never trusts the plain `X-Outpost-User` header. The reader can't sign in to the gateway, so `outpost.toml` suggests the paths it uses (`/opds`, `/opds/*`, `/users/auth`, `/syncs/progress`, `/syncs/progress/*`) as `public_paths`. shelf authenticates each of those requests itself with your shelf account. Account creation (`/users/create`) is left behind the gateway, so create accounts from the web UI or with `shelf user add` (see below). The reader also needs a network route to shelf's tailnet address, which an ESP32 can't join by itself.
 

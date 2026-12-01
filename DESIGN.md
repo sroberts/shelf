@@ -231,7 +231,7 @@ The screens are working tools first. Navigation sits in a slim top bar, filters 
 
 ## Colors
 
-A neutral system in which interface colour is rationed: the books bring the colour, and the interface brings graphite. Every token has a night counterpart (the `night-*` keys), swapped wholesale under `prefers-color-scheme: dark`.
+A neutral system in which interface colour is rationed: the books bring the colour, and the interface brings graphite. Every token has a night counterpart (the `night-*` keys), chosen by `light-dark()` from the page's colour scheme: the device's standalone, the Outpost theme's mode behind the gateway.
 
 ### Primary
 - **Graphite** (`graphite`, night `night-graphite`): the only accent. Primary buttons, a set filter pill, the selected view, focus outlines, progress fills and checkbox accents. Hover goes one step further toward pure black (pure white at night). Graphite text sits on Graphite Ink.
@@ -252,6 +252,8 @@ A neutral system in which interface colour is rationed: the books bring the colo
 **The Covers Are the Colour Rule.** No interface element is saturated except where colour carries meaning (danger, caution). Coverless books get a generated stand-in (one of sixteen deep, muted cloth hues at 30% saturation and 21–30% lightness, with near-white type) so that they still read as books. If a screen without covers looks colourful, something is wrong.
 
 **The One Accent Rule.** Graphite is the only accent. There is no brand green, no link blue and no gilt. Links are ink with a 1px underline that thickens to 2px on hover.
+
+**The Operator's Theme Rule.** Behind the Outpost login gateway, the operator's theme wins (spec §18). Every token reads its `--op-*` role first, with the Showroom value as the fallback. Ground, tile, pressed, ink, muted, hairline, field edge, focus, danger, the fonts and the corners all give way to the theme. The primary button stays ink-filled under any theme (`--primary` is `--op-text`), and the theme's accent only marks things: a set filter, progress, a running job. Covers, caution and shadows stay shelf's own, because they encode data or depth the theme has no tokens for. Light and dark go through `light-dark()`, so shelf's own colours follow the theme's mode rather than the device's.
 
 **The Muted Stays Off Pressed Rule.** Muted text falls to 4.2:1 on Pressed Grey. It goes on the ground or the plinth, never on a pressed fill.
 

@@ -344,7 +344,7 @@
     font-weight: 550;
     color: var(--ink-2);
     background: var(--ground);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     padding: 0 0.5rem;
   }
 

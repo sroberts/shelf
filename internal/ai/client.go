@@ -1,5 +1,5 @@
 // Package ai calls the models Outpost hands every service it supervises
-// (outpost-service-spec.md v0.9.4, §15 "Using the operator's AI models").
+// (outpost-service-spec.md v0.9.11, §15 "Using the operator's AI models").
 //
 // The shape of everything here follows from that section:
 //

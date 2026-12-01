@@ -6,14 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 - `shelf rm` and `shelf delete` commands to remove books from both the index and filesystem with interactive confirmation, `--yes` / `-y`, `--dry-run`, and `--quiet` flags.
 - `DeleteBook` and `DeleteBookByID` methods in `internal/library` for deleting books from the database and removing their files from disk.
 - `PruneEmptyDirs` helper in `internal/library` to clean up empty parent directories up to the library root upon book deletion.
 - Books can be referred to by index id as `id:42` in `shelf rm`, `shelf delete`, `shelf meta`, `shelf shelf add` and `shelf shelf remove`. `shelf meta` shows the id, and JSON output from `shelf ls`, `shelf meta` and `shelf shelf show` includes it as `id`.
-
 - The TUI can add a network device: press `n` on the Devices screen, prefilled from a discovered device under the cursor. The device is appended to `config.toml` as a `[[device]]` block, leaving existing content and comments untouched, and is usable without restarting.
-
 - `shelf serve` conforms to the Outpost service spec (v0.9.4): `GET /up` healthcheck, `--port` and `OUTPOST_PORT` binding loopback only, all state under `OUTPOST_STORAGE_DIR`, JSON log lines with levels, and a shutdown held under Outpost's ten-second SIGKILL deadline. Behind Outpost's login gateway the OPDS catalog accepts a verified `X-Outpost-Identity` token in place of a password.
 - `shelf serve --scan` re-indexes the library in the background at startup.
 - `shelf serve` offers a JSON REST API under `/v1` (described by an OpenAPI 3.1 document at `/v1/openapi.json`) and an MCP server at `/mcp` (Streamable HTTP), both authenticated with a shelf account or an Outpost identity. They search, browse and download books, manage manual shelves, and report stats and reading progress.

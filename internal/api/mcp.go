@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,7 +108,7 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 
-	result, rerr := s.dispatch(req, user)
+	result, rerr := s.dispatch(r.Context(), req, user)
 	writeRPC(w, rpcResponse{ID: req.ID, Result: result, Error: rerr})
 }
 
@@ -116,7 +117,7 @@ func writeRPC(w http.ResponseWriter, resp rpcResponse) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) dispatch(req rpcRequest, user string) (any, *rpcError) {
+func (s *Server) dispatch(ctx context.Context, req rpcRequest, user string) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -175,11 +176,11 @@ func (s *Server) dispatch(req rpcRequest, user string) (any, *rpcError) {
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage("{}")
 		}
-		out, err := tools[idx].call(s.svc, args, user)
+		out, err := tools[idx].call(ctx, s.svc, args, user)
 		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrBadRequest) && !errors.Is(err, ErrConflict) {
 			// The client is told only "internal error", as REST does; the
 			// cause belongs in the operator's log, or it is lost entirely.
-			s.log.Error("mcp tool failed", "tool", p.Name, "err", err)
+			s.log.ErrorContext(ctx, "mcp tool failed", "tool", p.Name, "err", err)
 		}
 		return toolResult(out, err), nil
 	}
@@ -217,7 +218,8 @@ type tool struct {
 	notIdempotent            bool
 	openWorld                bool
 	schema                   map[string]any
-	call                     func(svc *Service, args json.RawMessage, user string) (any, error)
+	// ctx is the request's: who made it, and the gateway's request id.
+	call func(ctx context.Context, svc *Service, args json.RawMessage, user string) (any, error)
 }
 
 func obj(props map[string]any, required ...string) map[string]any {
@@ -256,7 +258,7 @@ var tools = []tool{
 			"offset": map[string]any{"type": "integer", "minimum": 0},
 			"user":   propUser,
 		}),
-		call: func(svc *Service, args json.RawMessage, user string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
 			a, err := decode[struct {
 				Query, Genre, Sort, User string
 				Limit, Offset            int
@@ -272,7 +274,7 @@ var tools = []tool{
 		name: "get_book", title: "Get a book", readOnly: true,
 		description: "Full metadata for one book by id.",
 		schema:      obj(map[string]any{"id": propBookID, "user": propUser}, "id"),
-		call: func(svc *Service, args json.RawMessage, user string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
 			a, err := decode[struct {
 				ID   int64
 				User string
@@ -289,7 +291,7 @@ var tools = []tool{
 		schema: obj(map[string]any{
 			"dimension": map[string]any{"type": "string", "enum": []string{"authors", "series", "tags", "genres"}},
 		}, "dimension"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct{ Dimension string }](args)
 			if err != nil {
 				return nil, err
@@ -314,7 +316,7 @@ var tools = []tool{
 		name: "list_shelves", title: "List shelves", readOnly: true,
 		description: "Every shelf: manual ones hold chosen books, query ones follow a saved search.",
 		schema:      obj(map[string]any{}),
-		call: func(svc *Service, _ json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, _ json.RawMessage, _ string) (any, error) {
 			res, err := svc.Shelves()
 			return map[string]any{"shelves": res}, err
 		},
@@ -323,7 +325,7 @@ var tools = []tool{
 		name: "get_shelf", title: "Get a shelf", readOnly: true,
 		description: "One shelf and the books on it.",
 		schema:      obj(map[string]any{"name": propShelf, "user": propUser}, "name"),
-		call: func(svc *Service, args json.RawMessage, user string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
 			a, err := decode[struct{ Name, User string }](args)
 			if err != nil {
 				return nil, err
@@ -338,7 +340,7 @@ var tools = []tool{
 			"name": propShelf,
 			"ids":  map[string]any{"type": "array", "items": propBookID, "minItems": 1},
 		}, "name", "ids"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct {
 				Name string
 				IDs  []int64
@@ -356,7 +358,7 @@ var tools = []tool{
 			"name": propShelf,
 			"ids":  map[string]any{"type": "array", "items": propBookID, "minItems": 1},
 		}, "name", "ids"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct {
 				Name string
 				IDs  []int64
@@ -371,7 +373,7 @@ var tools = []tool{
 		name: "library_stats", title: "Library statistics", readOnly: true,
 		description: "Counts of books, authors, series, tags, bytes, formats and genres.",
 		schema:      obj(map[string]any{}),
-		call: func(svc *Service, _ json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, _ json.RawMessage, _ string) (any, error) {
 			return svc.LibraryStats()
 		},
 	},
@@ -379,7 +381,7 @@ var tools = []tool{
 		name: "reading_progress", title: "Reading progress", readOnly: true,
 		description: "Books a reader has opened, most recently read first, with percent read.",
 		schema:      obj(map[string]any{"user": propUser}),
-		call: func(svc *Service, args json.RawMessage, user string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
 			a, err := decode[struct{ User string }](args)
 			if err != nil {
 				return nil, err
@@ -404,7 +406,7 @@ var tools = []tool{
 			"description":  map[string]any{"type": "string"},
 			"tags":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		}, "id"),
-		call: func(svc *Service, args json.RawMessage, user string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
 			a, err := decode[struct {
 				ID int64 `json:"id"`
 				BookPatch
@@ -423,7 +425,7 @@ var tools = []tool{
 			"name":  propShelf,
 			"query": map[string]any{"type": "string", "description": "saved search; omit for a manual shelf"},
 		}, "name"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct{ Name, Query string }](args)
 			if err != nil {
 				return nil, err
@@ -435,7 +437,7 @@ var tools = []tool{
 		name: "delete_shelf", title: "Delete a shelf", destructive: true,
 		description: "Delete a shelf's definition. Its books stay in the library and on the reader.",
 		schema:      obj(map[string]any{"name": propShelf}, "name"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct{ Name string }](args)
 			if err != nil {
 				return nil, err
@@ -451,7 +453,7 @@ var tools = []tool{
 		description: "Forget shelf's stored reading position for one book. The reader keeps its own position " +
 			"and sends it again the next time the book is open with sync on; use this for stale entries.",
 		schema: obj(map[string]any{"id": propBookID, "user": propUser}, "id"),
-		call: func(svc *Service, args json.RawMessage, user string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
 			a, err := decode[struct {
 				ID   int64
 				User string
@@ -469,7 +471,7 @@ var tools = []tool{
 		name: "list_devices", title: "List readers", readOnly: true,
 		description: "The e-readers shelf syncs to, with when each was last synced and how many books it holds.",
 		schema:      obj(map[string]any{}),
-		call: func(svc *Service, _ json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, _ json.RawMessage, _ string) (any, error) {
 			if svc.Sync == nil {
 				return nil, badRequest("syncing is not available")
 			}
@@ -485,7 +487,7 @@ var tools = []tool{
 			"host": map[string]any{"type": "string", "description": "IP address or hostname"},
 			"root": map[string]any{"type": "string", "description": "folder on the reader; default /"},
 		}, "name", "host"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			if svc.Sync == nil {
 				return nil, badRequest("syncing is not available")
 			}
@@ -508,7 +510,7 @@ var tools = []tool{
 			"prune":   map[string]any{"type": "boolean"},
 			"dry_run": map[string]any{"type": "boolean", "default": true},
 		}),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(ctx context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct {
 				Device, Shelf string
 				Prune         bool
@@ -518,14 +520,14 @@ var tools = []tool{
 				return nil, err
 			}
 			dry := a.DryRun == nil || *a.DryRun
-			return svc.StartSync(SyncRequest{Device: a.Device, Shelf: a.Shelf, Prune: a.Prune, DryRun: dry})
+			return svc.StartSync(ctx, SyncRequest{Device: a.Device, Shelf: a.Shelf, Prune: a.Prune, DryRun: dry})
 		},
 	},
 	{
 		name: "get_sync_job", title: "Check a sync", readOnly: true,
 		description: "A sync job's state: its plan, progress while running, and the result when done.",
 		schema:      obj(map[string]any{"id": map[string]any{"type": "string"}}, "id"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			if svc.Sync == nil {
 				return nil, badRequest("syncing is not available")
 			}
@@ -540,7 +542,7 @@ var tools = []tool{
 		name: "cancel_sync_job", title: "Cancel a sync",
 		description: "Stop a running sync. Books already sent stay; the next sync carries on from there.",
 		schema:      obj(map[string]any{"id": map[string]any{"type": "string"}}, "id"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			if svc.Sync == nil {
 				return nil, badRequest("syncing is not available")
 			}
@@ -555,7 +557,7 @@ var tools = []tool{
 		name: "list_reader_accounts", title: "List reader accounts", readOnly: true,
 		description: "The accounts e-readers sign in with, for progress sync and the OPDS catalog, with how many books each has a reading position in.",
 		schema:      obj(map[string]any{}),
-		call: func(svc *Service, _ json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, _ json.RawMessage, _ string) (any, error) {
 			res, err := svc.Accounts()
 			return map[string]any{"accounts": res}, err
 		},
@@ -569,7 +571,7 @@ var tools = []tool{
 			"name":     map[string]any{"type": "string", "description": "account name, e.g. x4"},
 			"password": map[string]any{"type": "string", "minLength": 10, "description": "omit to generate one"},
 		}, "name"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct{ Name, Password string }](args)
 			if err != nil {
 				return nil, err
@@ -584,7 +586,7 @@ var tools = []tool{
 			"name":     map[string]any{"type": "string"},
 			"password": map[string]any{"type": "string", "minLength": 10, "description": "omit to generate one"},
 		}, "name"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct{ Name, Password string }](args)
 			if err != nil {
 				return nil, err
@@ -596,7 +598,7 @@ var tools = []tool{
 		name: "delete_reader_account", title: "Delete a reader account", destructive: true,
 		description: "Delete a reader account and every reading position it holds. Ask the user first: positions cannot be recovered.",
 		schema:      obj(map[string]any{"name": map[string]any{"type": "string"}}, "name"),
-		call: func(svc *Service, args json.RawMessage, _ string) (any, error) {
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
 			a, err := decode[struct{ Name string }](args)
 			if err != nil {
 				return nil, err

@@ -2,7 +2,7 @@
 // Outpost: reading the environment it is started with, verifying the identity
 // token its login gateway attaches, and refusing cross-site writes.
 //
-// The contract is outpost-service-spec.md, revision v0.9.4. Everything here
+// The contract is outpost-service-spec.md, revision v0.9.11. Everything here
 // exists because a section of it asks for it; the section is named beside each
 // piece so the two can be diffed when the contract moves.
 package outpost

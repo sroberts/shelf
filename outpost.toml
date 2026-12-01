@@ -1,5 +1,5 @@
 # outpost.toml — how Outpost installs and runs shelf.
-# Contract: outpost-service-spec.md, revision v0.9.4. Every field is a default
+# Contract: outpost-service-spec.md, revision v0.9.11. Every field is a default
 # the operator can override.
 
 name        = "shelf"

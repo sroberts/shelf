@@ -195,7 +195,7 @@
   }
 
   .bar strong {
-    color: var(--accent);
+    color: var(--ink);
     font-size: 0.9rem;
     font-variant-numeric: tabular-nums;
   }

@@ -158,8 +158,10 @@ func TestVerifyRejects(t *testing.T) {
 		{"not yet valid", g.token(func(_, c map[string]any) { c["nbf"] = time.Now().Add(time.Minute).Unix() }), ErrExpired},
 		{"wrong issuer", g.token(func(_, c map[string]any) { c["iss"] = "https://evil" }), ErrIssuer},
 		// A token minted for another app behind the same gateway must not
-		// open this one: that is what aud is for.
-		{"other app's audience", g.token(func(_, c map[string]any) { c["aud"] = "yarr.tailnet.ts.net" }), ErrAudience},
+		// open this one: that is what svc is for.
+		{"other app's token", g.token(func(_, c map[string]any) {
+			c["svc"], c["aud"] = "yarr", "yarr.tailnet.ts.net"
+		}), ErrService},
 		// The neighbour's own token, replayed at the loopback port with its
 		// own host in Host: aud matches what it wrote, svc does not.
 		{"other app's token, its host claimed", g.token(func(_, c map[string]any) {
@@ -183,6 +185,24 @@ func TestVerifyRejects(t *testing.T) {
 				t.Errorf("got %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// aud is the host a request came to, which shelf cannot pin: Tailscale renames
+// a node whose name is taken after shelf has started. With svc checked, a
+// token for shelf at a host shelf did not expect is still shelf's (spec
+// v0.9.11 §3). Only without OUTPOST_SERVICE, from an older gateway, does aud
+// have to match.
+func TestAudienceCheckedOnlyWithoutService(t *testing.T) {
+	g := newGateway(t)
+	renamed := g.token(func(_, c map[string]any) { c["aud"] = "shelf-1.tailnet.ts.net" })
+
+	if _, err := g.verifier().VerifyRequest(gatewayRequest(renamed)); err != nil {
+		t.Errorf("with svc checked: %v, want the token accepted", err)
+	}
+	old := NewVerifier(Env{Gateway: true, Issuer: testIssuer, JWKSURL: g.srv.URL})
+	if _, err := old.VerifyRequest(gatewayRequest(renamed)); !errors.Is(err, ErrAudience) {
+		t.Errorf("without svc: %v, want %v", err, ErrAudience)
 	}
 }
 

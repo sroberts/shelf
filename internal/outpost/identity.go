@@ -197,7 +197,12 @@ func (v *Verifier) Verify(ctx context.Context, token string, audiences []string)
 	if v.Service != "" && c.Svc != v.Service {
 		return Identity{}, ErrService
 	}
-	if !audienceMatches(c.Aud, audiences) {
+	// aud is the host the request came to. It is checked only when svc is
+	// not: shelf cannot know every host it is served at (Tailscale renames a
+	// node whose name is taken, after shelf has started), and since spec
+	// v0.9.11 svc is what binds a token to this service. A gateway too old to
+	// set OUTPOST_SERVICE still gets the host check.
+	if v.Service == "" && !audienceMatches(c.Aud, audiences) {
 		return Identity{}, ErrAudience
 	}
 	if c.Sub == "" {

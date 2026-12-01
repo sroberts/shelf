@@ -60,7 +60,7 @@ back the other way; the device is a dumb, path-stable target.
   every accented book as new.
 - `internal/outpost` — what `shelf serve` needs to run under Outpost: its environment, verifying
   the gateway's signed identity token, and the cross-origin write guard. The contract is
-  `outpost-service-spec.md` v0.9.4 in the outpost repo; read it before changing `cmd_serve.go`.
+  `outpost-service-spec.md` v0.9.11 in the outpost repo; read it before changing `cmd_serve.go`.
 - `internal/api` — the REST API under `/v1`, its OpenAPI document, and the MCP server at `/mcp`,
   both thin layers over one `Service`. `TestOpenAPIMatchesRoutes` fails if `openapi.json` and the
   route table disagree. Add a route to both, or the test tells you which one you forgot.
@@ -306,6 +306,21 @@ keeps its shutdown at 8s, inside the 10s before SIGKILL.
 - **The reader never passes the gateway.** It has no browser. Its paths are `public_paths` in
   `outpost.toml`, where the gateway strips all identity, so kosync and OPDS keep their own auth
   under Outpost. `Identify` only ever adds a way in. It never replaces Basic.
+- **`svc` binds an identity token to shelf, not `aud`.** `aud` is checked only when `OUTPOST_SERVICE` is
+  unset (an older gateway): shelf cannot pin the host it is served at, because Tailscale renames a node
+  whose name is taken after shelf has started.
+- **Log with the request's context.** `outpost.WithRequestID` puts the gateway's `X-Outpost-Request-Id`
+  in the context and `outpost.LogHandler` adds it as `request_id`, but only to lines logged with
+  `InfoContext(r.Context(), …)` and friends. A sync job keeps the id of the request that started it.
+  Public paths carry no id, by design.
+- **Notifications go to whoever started a sync, and only an Outpost user.** `api.Caller.Outpost` is true
+  only for a verified identity token; a shelf account's name may belong to someone else in Outpost.
+  Lock-screen text carries counts and the reader's name, never a title or an error's detail.
+- **The web UI follows the Outpost theme** (spec §18) only under the gateway: `ui.Handler` links
+  `/.outpost/theme.css` ahead of shelf's CSS, and `tokens.css` reads every `--op-*` role with the
+  Showroom as its fallback. Light and dark go through `light-dark()`, never a `prefers-color-scheme`
+  block, so a theme fixed to dark on a light device stays dark. The primary button is `--primary`
+  (ink), not `--accent`, which only marks things.
 - **Stores open before the port binds.** They open and migrate first, so a refused connection
   during startup grace is the only "not ready" signal needed. `--scan` runs after binding, in the
   background, because the index is a cache and serving it partly filled is correct.

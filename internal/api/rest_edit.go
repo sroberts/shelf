@@ -248,7 +248,7 @@ func (s *Server) startSync(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	req.Device = r.PathValue("name")
-	res, err := s.svc.StartSync(req)
+	res, err := s.svc.StartSync(r.Context(), req)
 	if err != nil {
 		s.fail(w, r, err)
 		return

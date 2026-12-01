@@ -414,7 +414,7 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--tile);
     color: var(--ink);
     transition: background 0.15s;
@@ -433,7 +433,7 @@
     min-height: 2rem;
     padding: 0.25rem 1.9rem 0.25rem 0.85rem;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: transparent;
     font-size: var(--text-meta);
     font-weight: 550;
@@ -479,7 +479,7 @@
   .seg {
     display: inline-flex;
     padding: 2px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--tile);
   }
 
@@ -489,7 +489,7 @@
     width: 2.25rem;
     height: 1.75rem;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     cursor: pointer;

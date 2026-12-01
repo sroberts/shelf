@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sroberts/shelf/internal/config"
 	"github.com/sroberts/shelf/internal/library"
+	"github.com/sroberts/shelf/internal/outpost"
+	"github.com/sroberts/shelf/internal/push"
 	syncpkg "github.com/sroberts/shelf/internal/sync"
 	"github.com/sroberts/shelf/internal/syncrun"
 )
@@ -28,6 +31,11 @@ type SyncService struct {
 	ConfigFile string
 	// Prepare plans a sync; tests replace it. Defaults to syncrun.Prepare.
 	Prepare func(ctx context.Context, cfg *config.Config, dev config.Device, books []*library.Book, opts syncrun.Options) (Session, error)
+	// Push tells whoever started a sync that it finished or failed (spec
+	// §17); nil when Outpost gives shelf no notifications.
+	Push Notifier
+	// Log records each job's start and end; nil discards.
+	Log *slog.Logger
 
 	ctx context.Context
 	wg  sync.WaitGroup
@@ -44,6 +52,11 @@ type Session interface {
 	PlanOf() syncpkg.Plan
 	NotesOf() []string
 	Execute(ctx context.Context, events func(syncpkg.Event)) (*syncpkg.Result, error)
+}
+
+// Notifier sends a notification; *push.Client satisfies it.
+type Notifier interface {
+	Send(ctx context.Context, n push.Notification) (int, error)
 }
 
 // keepJobs bounds the finished jobs kept for clients to read back.
@@ -262,6 +275,8 @@ type JobResult struct {
 type job struct {
 	state  Job // guarded by SyncService.mu
 	cancel context.CancelFunc
+	// by is who started it: the one person told when it ends.
+	by Caller
 }
 
 // BusyError is a sync refused because the device already has one running.
@@ -274,8 +289,11 @@ func (e *BusyError) Error() string {
 func (e *BusyError) Unwrap() error { return ErrConflict }
 
 // Start begins a sync job. books resolves what to send once the job runs, so
-// a shelf edited while a preview is read is planned as it then stands.
-func (ss *SyncService) Start(req SyncRequest, books func(shelf string) ([]*library.Book, error)) (*Job, error) {
+// a shelf edited while a preview is read is planned as it then stands. ctx is
+// the request that asked: the job outlives it, but keeps its caller, to tell
+// them when it ends, and the gateway's request id, so the job's log lines
+// can be traced back to the click that started it.
+func (ss *SyncService) Start(ctx context.Context, req SyncRequest, books func(shelf string) ([]*library.Book, error)) (*Job, error) {
 	cfg := ss.config()
 	dev, err := cfg.DeviceByName(req.Device)
 	if err != nil {
@@ -287,8 +305,9 @@ func (ss *SyncService) Start(req SyncRequest, books func(shelf string) ([]*libra
 		ss.mu.Unlock()
 		return nil, &BusyError{Job: id}
 	}
-	ctx, cancel := context.WithCancel(ss.ctx)
-	j := &job{cancel: cancel, state: Job{
+	by := CallerFrom(ctx)
+	jobCtx, cancel := context.WithCancel(outpost.ContextWithRequestID(ss.ctx, outpost.RequestID(ctx)))
+	j := &job{cancel: cancel, by: by, state: Job{
 		ID: newJobID(), Kind: "sync", Device: dev.Nickname, Shelf: req.Shelf,
 		DryRun: req.DryRun, Prune: req.Prune, State: JobPlanning,
 		Started: time.Now().Unix(), Notes: []string{},
@@ -300,11 +319,13 @@ func (ss *SyncService) Start(req SyncRequest, books func(shelf string) ([]*libra
 	snapshot := j.state
 	ss.mu.Unlock()
 
+	ss.logger().InfoContext(jobCtx, "sync started", "job", snapshot.ID, "device", dev.Nickname,
+		"shelf", req.Shelf, "dry_run", req.DryRun, "prune", req.Prune, "user", by.User)
 	ss.wg.Add(1)
 	go func() {
 		defer ss.wg.Done()
 		defer cancel()
-		ss.run(ctx, j, cfg, dev, req, books)
+		ss.run(jobCtx, j, cfg, dev, req, books)
 	}()
 	return &snapshot, nil
 }
@@ -314,7 +335,6 @@ func (ss *SyncService) run(ctx context.Context, j *job, cfg *config.Config, dev 
 
 	finish := func(state string, err error) {
 		ss.mu.Lock()
-		defer ss.mu.Unlock()
 		if ctx.Err() != nil && state == JobFailed {
 			state = JobCancelled
 		}
@@ -325,6 +345,9 @@ func (ss *SyncService) run(ctx context.Context, j *job, cfg *config.Config, dev 
 		j.state.Finished = time.Now().Unix()
 		j.state.Progress = nil
 		delete(ss.running, dev.Nickname)
+		final := j.state
+		ss.mu.Unlock()
+		ss.ended(ctx, final, j.by)
 	}
 
 	list, err := books(req.Shelf)
@@ -401,6 +424,76 @@ func (ss *SyncService) run(ctx context.Context, j *job, cfg *config.Config, dev 
 	default:
 		finish(JobDone, nil)
 	}
+}
+
+func (ss *SyncService) logger() *slog.Logger {
+	if ss.Log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return ss.Log
+}
+
+// ended logs a finished job and tells whoever started it.
+//
+// Only a real sync is notified: a preview is read on the page that asked for
+// it, and a cancelled job was ended by the person who would be told. Only an
+// Outpost user is notified, because a notification names Outpost users and a
+// shelf account's name may belong to someone else there. The send runs past
+// shutdown's cancellation, bounded by the client's own timeout, so a sync
+// that ends as the server stops still says so.
+func (ss *SyncService) ended(ctx context.Context, j Job, by Caller) {
+	ss.logger().InfoContext(ctx, "sync ended", "job", j.ID, "device", j.Device,
+		"state", j.State, "dry_run", j.DryRun, "err", j.Error)
+	if ss.Push == nil || j.DryRun || j.State == JobCancelled || !by.Outpost || by.User == "" {
+		return
+	}
+	n := syncNotification(j)
+	n.To = []string{by.User}
+	if _, err := ss.Push.Send(context.WithoutCancel(ctx), n); err != nil {
+		ss.logger().WarnContext(ctx, "sync notification not sent", "job", j.ID, "err", err)
+	}
+}
+
+// syncNotification says how a sync went, in words fit for a lock screen:
+// counts and the reader's name, never a book title or an error's detail,
+// which can carry addresses and file names. Tapping it opens Readers, where
+// the job's full result is.
+func syncNotification(j Job) push.Notification {
+	n := push.Notification{Path: "/devices", Tag: "sync-" + j.Device}
+	if j.State == JobDone {
+		n.Title = "Synced to " + j.Device
+		var sent, removed int
+		if j.Plan != nil {
+			sent, removed = j.Plan.Uploads, j.Plan.Deletes
+		}
+		var parts []string
+		if sent > 0 {
+			parts = append(parts, plural(sent, "book", "books")+" sent")
+		}
+		if removed > 0 {
+			parts = append(parts, plural(removed, "book", "books")+" removed")
+		}
+		if len(parts) == 0 {
+			n.Body = "Already up to date."
+		} else {
+			n.Body = strings.Join(parts, ", ") + "."
+		}
+		return n
+	}
+	n.Title = "Sync to " + j.Device + " failed"
+	if r := j.Result; r != nil && r.Failed > 0 {
+		n.Body = fmt.Sprintf("%d of %d changes failed. Open shelf to see which.", r.Failed, r.Completed+r.Failed+r.Skipped)
+	} else {
+		n.Body = "Open shelf to see what went wrong."
+	}
+	return n
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // trimLocked forgets the oldest finished jobs past keepJobs.
@@ -512,7 +605,7 @@ func (s *Service) SyncBooks(shelf string) ([]*library.Book, error) {
 
 // StartSync checks the shelf exists before starting a job, so a typo is a
 // 404 now rather than a failed job later.
-func (s *Service) StartSync(req SyncRequest) (*Job, error) {
+func (s *Service) StartSync(ctx context.Context, req SyncRequest) (*Job, error) {
 	if s.Sync == nil {
 		return nil, badRequest("syncing is not available")
 	}
@@ -523,5 +616,5 @@ func (s *Service) StartSync(req SyncRequest) (*Job, error) {
 			return nil, err
 		}
 	}
-	return s.Sync.Start(req, s.SyncBooks)
+	return s.Sync.Start(ctx, req, s.SyncBooks)
 }

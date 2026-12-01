@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Added
 - Under Outpost (spec v0.9.11), a sync started from the web UI or MCP notifies the person who started it when it finishes or fails, through Outpost's push notifications. Previews and cancelled syncs send nothing, and the text carries only the reader's name and counts.
 - The web UI wears the operator's Outpost theme behind the login gateway, with the Showroom design as its fallback everywhere else. Light and dark follow the theme's mode, including a theme fixed to dark on a device set to light.

@@ -83,8 +83,10 @@ type Service struct {
 
 	// mu serialises shelf edits: each is a read-modify-write of shelves.toml.
 	mu sync.Mutex
-	// editMu serialises writes to the library's files: metadata edits and
-	// imports, which both choose or rewrite files on disk.
+	// editMu serialises writes to the library's files: metadata edits,
+	// imports and deletes, which choose, rewrite or remove files on disk.
+	// DeleteBook takes mu while holding editMu, so the order is always
+	// editMu then mu; taking editMu under mu would deadlock against it.
 	editMu sync.Mutex
 }
 

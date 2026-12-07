@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -570,5 +571,32 @@ func TestMCPDeleteBookDefaultsToADryRun(t *testing.T) {
 	}
 	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
 		t.Errorf("file still on disk: %v", err)
+	}
+}
+
+// A delete cannot be rolled back once the file is gone, so a shelves.toml that
+// will not save must not be reported as a delete that failed.
+func TestDeleteBookSaysTheFileWentWhenShelvesWillNotSave(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+	if err := f.db.AddToShelf("to-read", []string{b.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SaveShelves(); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SaveShelves = func() error { return errors.New("disk full") }
+
+	_, err := f.svc.DeleteBook(b.ID, "reader")
+	if err == nil || !strings.HasPrefix(err.Error(), "deleted ") {
+		t.Fatalf("err = %v, want one saying the book was deleted", err)
+	}
+	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
+		t.Errorf("file still on disk: %v", err)
+	}
+	// The rollback reloads shelves.toml, which still names the book; the
+	// member is skipped because its row is gone.
+	if books, _ := f.db.ShelfBooks("to-read"); len(books) != 0 {
+		t.Errorf("shelf holds %d books after the rollback, want 0", len(books))
 	}
 }

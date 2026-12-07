@@ -358,7 +358,10 @@ func (s *Service) DeleteBook(id int64, caller string) (*Book, error) {
 	_, byDoc := s.progressFor("", caller)
 	out := s.convertOne(b, byDoc)
 
-	if err := s.DB.DeleteBook(b.Path); err != nil {
+	if err := s.DB.DeleteBook(b.Path); errors.Is(err, library.ErrNotFound) {
+		// A scan that found the file missing dropped the row in between.
+		return nil, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
+	} else if err != nil {
 		return nil, fmt.Errorf("delete %s: %w", s.relPath(b.Path), err)
 	}
 	library.PruneEmptyDirs(s.LibraryRoot, b.Path)
@@ -368,7 +371,10 @@ func (s *Service) DeleteBook(id int64, caller string) (*Book, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.saveShelves(); err != nil {
-		return nil, err
+		// The file is already gone and cannot be put back, so say so rather
+		// than report a delete that failed. The rollback in saveShelves is
+		// still correct: a member whose file is not indexed is skipped.
+		return nil, fmt.Errorf("deleted %s, but %w", s.relPath(b.Path), err)
 	}
 	return &out, nil
 }

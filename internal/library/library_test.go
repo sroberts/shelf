@@ -605,7 +605,7 @@ func TestScanExtractsCovers(t *testing.T) {
 	writeEPUB(t, filepath.Join(root, "a.epub"), "Book A", "Author", "", 0)
 
 	db := openTestDB(t)
-	if _, err := db.Scan(context.Background(), root, ScanOptions{Covers: true}); err != nil {
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// The fixture has no cover; the scan must succeed anyway.
@@ -613,7 +613,7 @@ func TestScanExtractsCovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Cover != nil {
+	if len(b.Cover) != 0 {
 		t.Errorf("expected no cover for a book without one")
 	}
 }

@@ -561,7 +561,8 @@ func scanLibrary(ctx context.Context, logger *slog.Logger, db *library.DB, cfg *
 	default:
 		logger.Info("scan finished",
 			"added", res.Added, "updated", res.Updated, "unchanged", res.Unchanged,
-			"removed", res.Removed, "skipped", res.Skipped, "failed", len(res.Errors))
+			"removed", res.Removed, "skipped", res.Skipped, "covers_filled", res.CoversFilled,
+			"failed", len(res.Errors))
 	}
 }
 

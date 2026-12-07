@@ -1,0 +1,242 @@
+package library
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// writeCoveredEPUB creates a minimal EPUB 3 whose manifest declares a PNG
+// cover-image, so scans have something to extract.
+func writeCoveredEPUB(t *testing.T, path, title string) {
+	t.Helper()
+
+	img := image.NewRGBA(image.Rect(0, 0, 60, 90))
+	for y := 0; y < 90; y++ {
+		for x := 0; x < 60; x++ {
+			img.Set(x, y, color.RGBA{R: 120, G: 40, B: 40, A: 255})
+		}
+	}
+	var cover bytes.Buffer
+	if err := png.Encode(&cover, img); err != nil {
+		t.Fatal(err)
+	}
+
+	opf := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>%s</dc:title>
+    <dc:creator>Author</dc:creator>
+    <dc:identifier id="id">urn:uuid:%s</dc:identifier>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="c1" href="c1.html" media-type="application/xhtml+xml"/>
+    <item id="img" href="art.png" media-type="image/png" properties="cover-image"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>`, title, title)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	mt := []byte("application/epub+zip")
+	w, err := zw.CreateRaw(&zip.FileHeader{
+		Name: "mimetype", Method: zip.Store, CRC32: crc32.ChecksumIEEE(mt),
+		CompressedSize64: uint64(len(mt)), UncompressedSize64: uint64(len(mt)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(mt)
+	for name, body := range map[string][]byte{
+		"META-INF/container.xml": []byte(`<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`),
+		"OEBPS/content.opf": []byte(opf),
+		"OEBPS/c1.html":     []byte("<html><body><p>text</p></body></html>"),
+		"OEBPS/art.png":     cover.Bytes(),
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write(body)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func coverOfPath(t *testing.T, db *DB, path string) []byte {
+	t.Helper()
+	b, err := db.ByPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.Cover
+}
+
+func coverUnknown(t *testing.T, db *DB, path string) bool {
+	t.Helper()
+	snap, err := db.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := snap[NormalizePath(path)]
+	if !ok {
+		t.Fatalf("%s is not indexed", path)
+	}
+	return st.CoverUnknown
+}
+
+// Covers are no longer opt-in: a plain scan, which is what serve, uploads,
+// mail and import all run, must extract them.
+func TestDefaultScanExtractsCover(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.epub")
+	writeCoveredEPUB(t, path, "Covered")
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cover := coverOfPath(t, db, path)
+	if len(cover) == 0 {
+		t.Fatal("a default scan stored no cover for an EPUB that declares one")
+	}
+	if _, _, err := image.Decode(bytes.NewReader(cover)); err != nil {
+		t.Errorf("stored cover does not decode: %v", err)
+	}
+}
+
+// The bug from issue #55: a metadata edit rewrites the file and rescans it.
+// A rescan that skipped covers used to write NULL over the stored one.
+func TestRescanWithoutCoversKeepsCover(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.epub")
+	writeCoveredEPUB(t, path, "Covered")
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change the file so the rescan cannot take the unchanged fast path.
+	writeCoveredEPUB(t, path, "Covered, Revised")
+	res, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Updated != 1 {
+		t.Fatalf("expected the changed file to be re-indexed, got %+v", res)
+	}
+	b, err := db.ByPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Title != "Covered, Revised" {
+		t.Errorf("title = %q, the rescan did not re-read metadata", b.Title)
+	}
+	if len(b.Cover) == 0 {
+		t.Error("a rescan without covers erased the stored cover")
+	}
+}
+
+// When covers are extracted and the new file has none, the old cover goes:
+// keeping it would show art that is no longer in the book.
+func TestRescanWithCoversReplacesCover(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.epub")
+	writeCoveredEPUB(t, path, "Covered")
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	writeEPUB(t, path, "Bare", "Author", "", 0)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if cover := coverOfPath(t, db, path); len(cover) != 0 {
+		t.Error("a cover-extracting rescan kept a cover the file no longer has")
+	}
+	if coverUnknown(t, db, path) {
+		t.Error("a book checked for a cover was left marked as never checked")
+	}
+}
+
+// A library indexed while covers were opt-in has unchanged files with NULL
+// covers. The next default scan fills them in without re-indexing the book,
+// and records a coverless book so it is not reopened on every scan after.
+func TestScanBackfillsCoversOnce(t *testing.T) {
+	root := t.TempDir()
+	covered := filepath.Join(root, "covered.epub")
+	bare := filepath.Join(root, "bare.epub")
+	writeCoveredEPUB(t, covered, "Covered")
+	writeEPUB(t, bare, "Bare", "Author", "", 0)
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !coverUnknown(t, db, covered) || !coverUnknown(t, db, bare) {
+		t.Fatal("a scan without covers should leave covers marked as never checked")
+	}
+
+	res, err := db.Scan(context.Background(), root, ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Unchanged != 2 || res.Updated != 0 {
+		t.Errorf("the backfill must not re-index unchanged books: %+v", res)
+	}
+	if res.CoversFilled != 1 {
+		t.Errorf("CoversFilled = %d, want 1", res.CoversFilled)
+	}
+	if len(coverOfPath(t, db, covered)) == 0 {
+		t.Error("the backfill did not store the cover")
+	}
+	if coverUnknown(t, db, bare) {
+		t.Error("a coverless book stays marked unchecked and will be reopened by every scan")
+	}
+
+	res, err = db.Scan(context.Background(), root, ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CoversFilled != 0 {
+		t.Errorf("a second scan filled %d covers again", res.CoversFilled)
+	}
+}
+
+// --no-covers must not start a backfill either.
+func TestNoCoversSkipsBackfill(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.epub")
+	writeCoveredEPUB(t, path, "Covered")
+
+	db := openTestDB(t)
+	for i := 0; i < 2; i++ {
+		if _, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(coverOfPath(t, db, path)) != 0 {
+		t.Error("a --no-covers scan extracted a cover")
+	}
+}

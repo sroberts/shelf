@@ -71,8 +71,11 @@ type Book struct {
 	Identifiers map[string]string
 	AddedUnix   int64
 	Tags        []string
-	Cover       []byte
-	MetaJSON    string
+	// Cover is a PNG thumbnail. Nil means covers were not extracted, and an
+	// upsert then keeps whatever cover the row already had. Empty and non-nil
+	// means the book was checked and has none.
+	Cover    []byte
+	MetaJSON string
 }
 
 // DisplayTitle falls back to the filename for books with no title metadata,
@@ -140,7 +143,10 @@ ON CONFLICT(path) DO UPDATE SET
   format=excluded.format, title=excluded.title, author_sort=excluded.author_sort,
   authors=excluded.authors, series=excluded.series, series_index=excluded.series_index,
   language=excluded.language, publisher=excluded.publisher, pubdate=excluded.pubdate,
-  identifiers=excluded.identifiers, cover_blob=excluded.cover_blob,
+  identifiers=excluded.identifiers,
+  -- A scan that skipped covers binds NULL, and must not erase a cover found
+  -- earlier: a metadata edit rescans the book, and used to strip its cover.
+  cover_blob=COALESCE(excluded.cover_blob, books.cover_blob),
   meta_json=excluded.meta_json, tags_flat=excluded.tags_flat
 RETURNING id`
 
@@ -238,12 +244,15 @@ type PathState struct {
 	Size      int64
 	MTimeUnix int64
 	SHA256    string
+	// CoverUnknown is true when the cover was never looked for (a NULL
+	// cover_blob), as opposed to looked for and absent (an empty one).
+	CoverUnknown bool
 }
 
 // Snapshot loads the stat-level state of every indexed book. Scanning compares
 // against this in memory rather than issuing a query per file.
 func (db *DB) Snapshot() (PathIndex, error) {
-	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256 FROM books`)
+	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256, cover_blob IS NULL FROM books`)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot index: %w", err)
 	}
@@ -253,12 +262,24 @@ func (db *DB) Snapshot() (PathIndex, error) {
 	for rows.Next() {
 		var path string
 		var st PathState
-		if err := rows.Scan(&st.ID, &path, &st.Size, &st.MTimeUnix, &st.SHA256); err != nil {
+		if err := rows.Scan(&st.ID, &path, &st.Size, &st.MTimeUnix, &st.SHA256, &st.CoverUnknown); err != nil {
 			return nil, err
 		}
 		out[path] = st
 	}
 	return out, rows.Err()
+}
+
+// setCover stores a cover for an indexed book without touching its other
+// columns. An empty, non-nil cover records that the book has none.
+func (db *DB) setCover(path string, cover []byte) error {
+	if cover == nil {
+		cover = []byte{}
+	}
+	if _, err := db.sql.Exec(`UPDATE books SET cover_blob = ? WHERE path = ?`, cover, NormalizePath(path)); err != nil {
+		return fmt.Errorf("store cover for %s: %w", path, err)
+	}
+	return nil
 }
 
 const bookColumns = `id, sha256, doc_id, path, size, mtime_unix, format, title, author_sort, authors,

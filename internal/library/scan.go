@@ -22,9 +22,14 @@ type ScanOptions struct {
 	// (size, mtime) fast path. Use after an external tool has edited books.
 	Deep bool
 
-	// Covers extracts cover thumbnails. Scanning without covers is
-	// substantially faster on a large library.
-	Covers bool
+	// NoCovers skips cover extraction. Covers are extracted by default on
+	// every path that indexes a changed file, because that touches only the
+	// files that changed. Skipping is for a first scan of a very large library
+	// on slow storage; a later scan without it fills the covers in.
+	//
+	// A scan that skips covers never clears one already stored: the upsert
+	// keeps the existing cover when the new row carries none.
+	NoCovers bool
 
 	// Progress, when set, is called as each file is processed.
 	Progress func(ScanProgress)
@@ -56,7 +61,10 @@ type ScanResult struct {
 	Unchanged int
 	Removed   int
 	Skipped   int
-	Errors    []ScanError
+	// CoversFilled counts unchanged EPUBs whose cover had never been looked
+	// for, typically because an older shelf indexed them without covers.
+	CoversFilled int
+	Errors       []ScanError
 }
 
 // ScanError records a file that could not be indexed. One bad book must not
@@ -145,6 +153,21 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 		prev, existing := known[canonical]
 		if existing && !opts.Deep &&
 			prev.Size == info.Size() && prev.MTimeUnix == info.ModTime().Unix() {
+			// The one exception to not opening an unchanged file: an EPUB
+			// whose cover was never looked for. This is the backfill for a
+			// library indexed while covers were opt-in, and it runs once per
+			// book, because a book with no cover is stored as an empty blob.
+			if !opts.NoCovers && format == FormatEPUB && prev.CoverUnknown {
+				filled, err := db.fillCover(path, canonical)
+				if err != nil {
+					res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
+					report(path, ActionFailed, err)
+					return nil
+				}
+				if filled {
+					res.CoversFilled++
+				}
+			}
 			res.Unchanged++
 			report(path, ActionUnchanged, nil)
 			return nil
@@ -152,7 +175,7 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 
 		// Pass the walk's own path to the indexer, not the normalized form:
 		// on macOS the normalized name may not be what the filesystem accepts.
-		book, err := indexFile(path, canonical, info.Size(), info.ModTime().Unix(), format, opts.Covers)
+		book, err := indexFile(path, canonical, info.Size(), info.ModTime().Unix(), format, !opts.NoCovers)
 		if err != nil {
 			res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
 			report(path, ActionFailed, err)
@@ -297,12 +320,37 @@ func applyEPUBMetadata(b *Book, osPath string, covers bool) error {
 	}
 
 	if covers {
-		// A missing cover is normal and must not fail the scan.
-		if thumb, err := f.CoverThumbnailPNG(epub.DefaultThumbnailWidth); err == nil {
-			b.Cover = thumb
-		}
+		b.Cover = coverOf(f)
 	}
 	return nil
+}
+
+// coverOf returns the book's cover thumbnail, or an empty non-nil slice when
+// it has none. The distinction matters in the index: NULL means "never looked"
+// and is what a scan backfills, empty means "looked, there is none" and stops
+// every later scan from reopening the file to find out again.
+func coverOf(f *epub.File) []byte {
+	// A missing or undecodable cover is normal and must not fail the scan.
+	if thumb, err := f.CoverThumbnailPNG(epub.DefaultThumbnailWidth); err == nil && len(thumb) > 0 {
+		return thumb
+	}
+	return []byte{}
+}
+
+// fillCover extracts the cover of an indexed EPUB whose file has not changed
+// and stores it, without re-reading anything else. It reports whether a cover
+// was found. A file that will not open is recorded as having no cover rather
+// than failing: the full index pass already accepted it as a book.
+func (db *DB) fillCover(osPath, canonical string) (bool, error) {
+	cover := []byte{}
+	if f, err := epub.Open(osPath); err == nil {
+		cover = coverOf(f)
+		f.Close()
+	}
+	if err := db.setCover(canonical, cover); err != nil {
+		return false, err
+	}
+	return len(cover) > 0, nil
 }
 
 // titleFromFilename derives a display title for books with no usable metadata.

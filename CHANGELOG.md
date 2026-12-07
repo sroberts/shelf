@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 ### Added
 - Books can be deleted from the web UI (Delete book on the book's page, behind a confirmation that names its reading position), the REST API (`DELETE /v1/books/{id}`) and MCP (`delete_book`, which only names the book unless called with `dry_run: false`). As with `shelf rm`, the file is removed from disk, the book leaves every manual shelf, and a copy already on a reader stays until a sync with prune. A book indexed from outside the library folder is refused; `shelf rm` still removes it, and its page says so in place of the button (`GET /v1/books/{id}` reports `in_library`).
 

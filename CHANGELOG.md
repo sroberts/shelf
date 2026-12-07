@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
+### Fixed
+- Book titles in the web UI's grid are no longer cut off by the author line in Safari and every iPad browser. WebKit sized the title too short, so only the top of each title showed.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

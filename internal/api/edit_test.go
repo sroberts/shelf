@@ -600,3 +600,55 @@ func TestDeleteBookSaysTheFileWentWhenShelvesWillNotSave(t *testing.T) {
 		t.Errorf("shelf holds %d books after the rollback, want 0", len(books))
 	}
 }
+
+// The index keeps books a scan of some other directory found, and a delete
+// removes whatever path the row holds. Neither REST nor MCP may reach a file
+// outside the library root, and the refusal must not tell the caller where
+// on the host that file is.
+func TestDeleteBookRefusesAFileOutsideTheLibrary(t *testing.T) {
+	f := newRealFixture(t)
+	elsewhere := filepath.Join(filepath.Dir(f.root), "Downloads")
+	outside := filepath.Join(elsewhere, "Tehanu.epub")
+	writeEPUB(t, outside, "Tehanu", "Ursula K. Le Guin")
+	if _, err := f.db.Scan(context.Background(), elsewhere, library.ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.book(t, "Tehanu")
+
+	resp, body := f.do(t, "DELETE", fmt.Sprintf("/v1/books/%d", b.ID), "", "")
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("delete outside the root: %d %s, want 409", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), elsewhere) {
+		t.Errorf("the refusal names a host path: %s", body)
+	}
+	r := callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d,"dry_run":false}`, b.ID))
+	if r["isError"] != true {
+		t.Errorf("delete_book outside the root: %v", r)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("a file outside the library was removed: %v", err)
+	}
+	if _, err := f.db.ByID(b.ID); err != nil {
+		t.Errorf("its index row went: %v", err)
+	}
+}
+
+// A missing or null dry_run plans; only an explicit false deletes, and an
+// argument the tool does not know or cannot read is refused, not ignored.
+func TestMCPDeleteBookOnlyDeletesOnAnExplicitFalse(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+	for _, args := range []string{
+		fmt.Sprintf(`{"id":%d,"dry_run":null}`, b.ID),
+		fmt.Sprintf(`{"id":%d,"dry_run":"false"}`, b.ID),
+		fmt.Sprintf(`{"id":%d,"dryRun":false}`, b.ID),
+		fmt.Sprintf(`{"id":%d,"dry_run":0}`, b.ID),
+		`{"dry_run":false}`,
+	} {
+		callTool(t, f.fixture, "delete_book", args)
+		if _, err := os.Stat(b.Path); err != nil {
+			t.Fatalf("%s removed the file: %v", args, err)
+		}
+	}
+}

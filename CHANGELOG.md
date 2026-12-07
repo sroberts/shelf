@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Books can be deleted from the web UI (Delete book on the book's page, behind a confirmation that names its reading position), the REST API (`DELETE /v1/books/{id}`) and MCP (`delete_book`, which only names the book unless called with `dry_run: false`). As with `shelf rm`, the file is removed from disk, the book leaves every manual shelf, and a copy already on a reader stays until a sync with prune. A book indexed from outside the library folder is refused; `shelf rm` still removes it, and its page says so in place of the button (`GET /v1/books/{id}` reports `in_library`).
+
+### Fixed
+- Web UI confirmation dialogs announce their own title to screen readers. Pages with more than one (Readers, a book's page) named every dialog after the first, so deleting a reader account was announced as a different question. While a confirmed action runs, its dialog now says so and cannot be dismissed.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added

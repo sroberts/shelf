@@ -21,10 +21,19 @@ export function navigate(href, { replace = false } = {}) {
     return;
   }
   const changedPage = url.pathname !== location.pathname;
-  if (replace) history.replaceState(null, '', url);
-  else history.pushState(null, '', url);
+  // depth counts the entries shelf pushed, so canGoBack can tell an entry of
+  // its own from whatever the tab showed before (a bookmark, the Outpost
+  // portal): history.length counts those too.
+  const depth = history.state?.depth ?? 0;
+  if (replace) history.replaceState({ depth }, '', url);
+  else history.pushState({ depth: depth + 1 }, '', url);
   update();
   if (changedPage) window.scrollTo(0, 0);
+}
+
+/** Whether going back stays inside shelf. */
+export function canGoBack() {
+  return (history.state?.depth ?? 0) > 0;
 }
 
 addEventListener('popstate', update);

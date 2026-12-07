@@ -83,8 +83,10 @@ type Service struct {
 
 	// mu serialises shelf edits: each is a read-modify-write of shelves.toml.
 	mu sync.Mutex
-	// editMu serialises writes to the library's files: metadata edits and
-	// imports, which both choose or rewrite files on disk.
+	// editMu serialises writes to the library's files: metadata edits,
+	// imports and deletes, which choose, rewrite or remove files on disk.
+	// DeleteBook takes mu while holding editMu, so the order is always
+	// editMu then mu; taking editMu under mu would deadlock against it.
 	editMu sync.Mutex
 }
 
@@ -113,6 +115,11 @@ type Book struct {
 	Genre       string            `json:"genre,omitempty"`
 	Percent     *float64          `json:"percent_read,omitempty"`
 	Reading     *Reading          `json:"reading,omitempty"`
+	// InLibrary says whether the file is inside the library folder, which is
+	// what decides whether it can be deleted from here. Set only on a single
+	// book: the check resolves symlinks, which is cheap once and not for
+	// every book in a listing.
+	InLibrary *bool `json:"in_library,omitempty"`
 }
 
 // Reading is where a reader last was in a book.
@@ -252,6 +259,8 @@ func (s *Service) Book(id int64, user, caller string) (*Book, error) {
 	}
 	_, byDoc := s.progressFor(user, caller)
 	out := s.convertOne(b, byDoc)
+	in := library.InRoot(s.LibraryRoot, b.Path)
+	out.InLibrary = &in
 	return &out, nil
 }
 

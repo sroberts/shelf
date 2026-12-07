@@ -177,6 +177,9 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest, user string) (any
 			args = json.RawMessage("{}")
 		}
 		out, err := tools[idx].call(ctx, s.svc, args, user)
+		if d, ok := out.(*Deleted); ok && d != nil && d.Cause != nil {
+			s.log.ErrorContext(ctx, "mcp tool: shelves not saved", "tool", p.Name, "err", d.Cause)
+		}
 		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrBadRequest) && !errors.Is(err, ErrConflict) {
 			// The client is told only "internal error", as REST does; the
 			// cause belongs in the operator's log, or it is lost entirely.
@@ -446,6 +449,35 @@ var tools = []tool{
 				return nil, err
 			}
 			return map[string]any{"deleted": a.Name}, nil
+		},
+	},
+	{
+		name: "delete_book", title: "Delete a book", destructive: true,
+		description: "Delete a book from the library: its file is removed from disk and it leaves the index and " +
+			"every manual shelf. This cannot be undone. A copy already on a reader stays until a sync with prune. " +
+			"dry_run defaults to true and only shows which book would go; pass dry_run false to delete it.",
+		schema: obj(map[string]any{
+			"id":      propBookID,
+			"dry_run": map[string]any{"type": "boolean", "default": true, "description": "show the book without deleting it"},
+		}, "id"),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
+			a, err := decode[struct {
+				ID     int64 `json:"id"`
+				DryRun *bool `json:"dry_run"`
+			}](args)
+			if err != nil {
+				return nil, err
+			}
+			// Like sync_to_device, an agent's first call can only look: a
+			// deleted file is gone, and nothing in shelf can bring it back.
+			if a.DryRun == nil || *a.DryRun {
+				b, err := svc.Book(a.ID, "", user)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"dry_run": true, "would_delete": b}, nil
+			}
+			return svc.DeleteBook(a.ID, user)
 		},
 	},
 	{

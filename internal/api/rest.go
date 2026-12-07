@@ -109,6 +109,7 @@ var routes = []route{
 	{"POST", "/v1/books", false, (*Server).uploadBooks},
 	{"GET", "/v1/books/{id}", false, (*Server).getBook},
 	{"PATCH", "/v1/books/{id}", false, (*Server).patchBook},
+	{"DELETE", "/v1/books/{id}", false, (*Server).deleteBook},
 	{"GET", "/v1/books/{id}/file", false, (*Server).getBookFile},
 	{"GET", "/v1/books/{id}/cover", false, (*Server).getCover},
 	{"GET", "/v1/authors", false, (*Server).listAuthors},
@@ -353,13 +354,13 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &busy):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.Job})
+	// Each sentinel's own text says nothing a person can act on, and the web
+	// UI shows the message as it comes: the detail after it is the message.
 	case errors.Is(err, ErrConflict):
-		writeError(w, http.StatusConflict, err.Error())
+		writeError(w, http.StatusConflict, strings.TrimPrefix(err.Error(), ErrConflict.Error()+": "))
 	case errors.Is(err, ErrNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
+		writeError(w, http.StatusNotFound, strings.TrimPrefix(err.Error(), ErrNotFound.Error()+": "))
 	case errors.Is(err, ErrBadRequest):
-		// The sentinel's own text says nothing a person can act on; the
-		// detail after it does.
 		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), ErrBadRequest.Error()+": "))
 	default:
 		s.log.ErrorContext(r.Context(), "api request failed", "method", r.Method, "path", r.URL.Path, "err", err)

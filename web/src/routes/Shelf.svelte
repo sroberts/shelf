@@ -42,14 +42,10 @@
   }
 
   async function del() {
-    try {
-      await api.deleteShelf(name);
-      toast(`Deleted the shelf ${name}. Its books are still in the library.`);
-      navigate('/shelves');
-    } catch (err) {
-      toast(err.message, 'error');
-      throw err;
-    }
+    // A failure throws into the dialog, which shows it.
+    await api.deleteShelf(name);
+    toast(`Deleted the shelf ${name}. Its books are still in the library.`);
+    navigate('/shelves');
   }
 
   const size = $derived(shelf ? shelf.contents.reduce((n, b) => n + (b.size || 0), 0) : 0);

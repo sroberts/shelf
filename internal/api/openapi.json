@@ -262,6 +262,55 @@
             "description": "the body was not application/json"
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteBook",
+        "summary": "Delete a book: its file leaves the library and it leaves the index",
+        "description": "As `shelf rm` does. It also leaves every manual shelf. A copy already on a reader stays there until a sync with prune removes it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted. `warning` is set when the file went but shelves.toml could not be saved; the delete is not undone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["deleted"],
+                  "properties": {
+                    "deleted": {
+                      "$ref": "#/components/schemas/Book"
+                    },
+                    "warning": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
       }
     },
     "/v1/books/{id}/file": {
@@ -1474,6 +1523,10 @@
           },
           "reading": {
             "$ref": "#/components/schemas/Reading"
+          },
+          "in_library": {
+            "type": "boolean",
+            "description": "Whether the file is inside the library folder, and so can be deleted through the API. Only on GET /v1/books/{id}."
           }
         }
       },

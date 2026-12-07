@@ -337,3 +337,66 @@ func removeStaged(uploads []Upload) {
 		os.Remove(filepath.Dir(u.Path))
 	}
 }
+
+// Deleted reports a delete: the book as it was, and a warning when the file
+// went but something after it did not.
+type Deleted struct {
+	Book    Book   `json:"deleted"`
+	Warning string `json:"warning,omitempty"`
+	// Cause is why the warning was raised, for the operator's log only. It is
+	// never sent: a failed shelves.toml write carries absolute host paths
+	// (os.PathError, a temp file's name) and SQLite text, which a 500 would
+	// have kept in the log too.
+	Cause error `json:"-"`
+}
+
+// DeleteBook removes a book's file from the library and its row from the
+// index, as `shelf rm` does, and returns the book as it was.
+//
+// Its copy on a reader stays until a sync with prune removes it. A delete
+// here never reaches the device itself, which is the executor's job and goes
+// through the plan like every other change to it.
+func (s *Service) DeleteBook(id int64, caller string) (*Deleted, error) {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+
+	b, err := s.DB.ByID(id)
+	if errors.Is(err, library.ErrNotFound) {
+		return nil, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The index may name files outside the library (a scan of some other
+	// directory keeps them), and the delete below removes whatever path the
+	// row holds. Only a book inside the library root goes from here; anything
+	// else is the local operator's to remove with `shelf rm`.
+	if !library.InRoot(s.LibraryRoot, b.Path) {
+		return nil, fmt.Errorf("%w: this book’s file is outside the library folder, so it can’t be deleted from here. Run “shelf rm id:%d” on the server instead.", ErrConflict, id)
+	}
+	_, byDoc := s.progressFor("", caller)
+	out := s.convertOne(b, byDoc)
+
+	if err := s.DB.DeleteBook(b.Path); errors.Is(err, library.ErrNotFound) {
+		// A scan that found the file missing dropped the row in between.
+		return nil, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
+	} else if err != nil {
+		return nil, fmt.Errorf("delete %s: %w", s.relPath(b.Path), err)
+	}
+	library.PruneEmptyDirs(s.LibraryRoot, b.Path)
+
+	// The index dropped the book from its manual shelves; shelves.toml must
+	// agree, or the next load puts back a member whose file is gone.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.saveShelves(); err != nil {
+		// The file is already gone and cannot be put back, so this is a
+		// delete that happened, not one that failed: a client told otherwise
+		// would retry into a 404 from a page whose book no longer exists. The
+		// rollback in saveShelves is still correct, because a member whose
+		// file is not indexed is skipped on load, and the next save drops it.
+		return &Deleted{Book: out, Cause: err, Warning: fmt.Sprintf(
+			"deleted %s, but shelves.toml could not be saved; it may still be listed on a shelf until the next shelf change", s.relPath(b.Path))}, nil
+	}
+	return &Deleted{Book: out}, nil
+}

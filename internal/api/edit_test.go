@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -513,5 +514,193 @@ func TestMCPSyncDefaultsToAPreview(t *testing.T) {
 	r = callTool(t, f.fixture, "create_shelf", `{"name":"to-read"}`)
 	if r["isError"] != true || !strings.Contains(fmt.Sprint(r["content"]), "already exists") {
 		t.Errorf("create_shelf on a taken name: %v", r)
+	}
+}
+
+func TestDeleteBookRemovesTheFileAndItsShelfPlace(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+	if err := f.db.AddToShelf("to-read", []string{b.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SaveShelves(); err != nil {
+		t.Fatal(err)
+	}
+
+	path := fmt.Sprintf("/v1/books/%d", b.ID)
+	if resp, body := f.do(t, "DELETE", path, "", ""); resp.StatusCode != 200 {
+		t.Fatalf("delete: %d %s", resp.StatusCode, body)
+	}
+	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
+		t.Errorf("file still on disk: %v", err)
+	}
+	// Its author folder is empty now, and goes with it; the root stays.
+	if _, err := os.Stat(filepath.Join(f.root, "Le Guin")); !os.IsNotExist(err) {
+		t.Errorf("empty author folder left behind: %v", err)
+	}
+	if _, err := os.Stat(f.root); err != nil {
+		t.Errorf("library root: %v", err)
+	}
+	if data, _ := os.ReadFile(f.shelfs); strings.Contains(string(data), "Earthsea") {
+		t.Errorf("shelves.toml still names the deleted book:\n%s", data)
+	}
+	if resp, _ := f.do(t, "GET", path, "", ""); resp.StatusCode != 404 {
+		t.Errorf("get after delete: %d, want 404", resp.StatusCode)
+	}
+	if resp, _ := f.do(t, "DELETE", path, "", ""); resp.StatusCode != 404 {
+		t.Errorf("second delete: %d, want 404", resp.StatusCode)
+	}
+}
+
+// An agent's first call can only look, as with sync_to_device.
+func TestMCPDeleteBookDefaultsToADryRun(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+
+	r := callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d}`, b.ID))
+	if r["isError"] != false || !strings.Contains(fmt.Sprint(r["structuredContent"]), "would_delete") {
+		t.Fatalf("delete_book: %v", r)
+	}
+	if _, err := os.Stat(b.Path); err != nil {
+		t.Fatalf("a dry run removed the file: %v", err)
+	}
+
+	r = callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d,"dry_run":false}`, b.ID))
+	if r["isError"] != false || !strings.Contains(fmt.Sprint(r["structuredContent"]), "deleted") {
+		t.Fatalf("delete_book dry_run false: %v", r)
+	}
+	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
+		t.Errorf("file still on disk: %v", err)
+	}
+}
+
+// A delete cannot be rolled back once the file is gone, so a shelves.toml that
+// will not save is reported as a delete that happened, with a warning.
+func TestDeleteBookSaysTheFileWentWhenShelvesWillNotSave(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+	if err := f.db.AddToShelf("to-read", []string{b.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SaveShelves(); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SaveShelves = func() error { return errors.New("disk full") }
+
+	res, err := f.svc.DeleteBook(b.ID, "reader")
+	if err != nil || res == nil || !strings.HasPrefix(res.Warning, "deleted ") {
+		t.Fatalf("DeleteBook = %+v, %v; want a delete that happened, with a warning", res, err)
+	}
+	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
+		t.Errorf("file still on disk: %v", err)
+	}
+	// The rollback reloads shelves.toml, which still names the book; the
+	// member is skipped because its row is gone.
+	if books, _ := f.db.ShelfBooks("to-read"); len(books) != 0 {
+		t.Errorf("shelf holds %d books after the rollback, want 0", len(books))
+	}
+}
+
+// The warning reaches the client, so it must not carry the save's error text:
+// a failed shelves.toml write is an os.PathError naming an absolute host path,
+// which the 500 this used to be kept in the operator's log.
+func TestDeleteBookWarningDoesNotLeakTheSaveError(t *testing.T) {
+	f := newRealFixture(t)
+	secret := filepath.Join(f.root, "..", "state", ".shelves.toml.123")
+	f.svc.SaveShelves = func() error {
+		return &os.PathError{Op: "write", Path: secret, Err: errors.New("no space left on device")}
+	}
+
+	a := f.book(t, "A Wizard of Earthsea")
+	resp, body := f.do(t, "DELETE", fmt.Sprintf("/v1/books/%d", a.ID), "", "")
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "warning") {
+		t.Fatalf("delete: %d %s", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), secret) || strings.Contains(string(body), "no space") {
+		t.Errorf("REST warning leaks the save error: %s", body)
+	}
+
+	b := f.book(t, "notes")
+	r := callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d,"dry_run":false}`, b.ID))
+	if r["isError"] != false || !strings.Contains(fmt.Sprint(r["structuredContent"]), "warning") {
+		t.Fatalf("delete_book: %v", r)
+	}
+	if out := fmt.Sprint(r); strings.Contains(out, secret) || strings.Contains(out, "no space") {
+		t.Errorf("MCP result leaks the save error: %s", out)
+	}
+}
+
+// The index keeps books a scan of some other directory found, and a delete
+// removes whatever path the row holds. Neither REST nor MCP may reach a file
+// outside the library root, and the refusal must not tell the caller where
+// on the host that file is.
+func TestDeleteBookRefusesAFileOutsideTheLibrary(t *testing.T) {
+	f := newRealFixture(t)
+	elsewhere := filepath.Join(filepath.Dir(f.root), "Downloads")
+	outside := filepath.Join(elsewhere, "Tehanu.epub")
+	writeEPUB(t, outside, "Tehanu", "Ursula K. Le Guin")
+	if _, err := f.db.Scan(context.Background(), elsewhere, library.ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.book(t, "Tehanu")
+
+	resp, body := f.do(t, "DELETE", fmt.Sprintf("/v1/books/%d", b.ID), "", "")
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("delete outside the root: %d %s, want 409", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), elsewhere) {
+		t.Errorf("the refusal names a host path: %s", body)
+	}
+	r := callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d,"dry_run":false}`, b.ID))
+	if r["isError"] != true {
+		t.Errorf("delete_book outside the root: %v", r)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("a file outside the library was removed: %v", err)
+	}
+	if _, err := f.db.ByID(b.ID); err != nil {
+		t.Errorf("its index row went: %v", err)
+	}
+}
+
+// A missing or null dry_run plans; only an explicit false deletes, and an
+// argument the tool does not know or cannot read is refused, not ignored.
+func TestMCPDeleteBookOnlyDeletesOnAnExplicitFalse(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+	for _, args := range []string{
+		fmt.Sprintf(`{"id":%d,"dry_run":null}`, b.ID),
+		fmt.Sprintf(`{"id":%d,"dry_run":"false"}`, b.ID),
+		fmt.Sprintf(`{"id":%d,"dryRun":false}`, b.ID),
+		fmt.Sprintf(`{"id":%d,"dry_run":0}`, b.ID),
+		`{"dry_run":false}`,
+	} {
+		callTool(t, f.fixture, "delete_book", args)
+		if _, err := os.Stat(b.Path); err != nil {
+			t.Fatalf("%s removed the file: %v", args, err)
+		}
+	}
+}
+
+// The book page decides whether to offer Delete from in_library, so it must
+// be false exactly where the delete would be refused.
+func TestBookSaysWhetherItIsInTheLibrary(t *testing.T) {
+	f := newRealFixture(t)
+	elsewhere := filepath.Join(filepath.Dir(f.root), "Downloads")
+	writeEPUB(t, filepath.Join(elsewhere, "Tehanu.epub"), "Tehanu", "Ursula K. Le Guin")
+	if _, err := f.db.Scan(context.Background(), elsewhere, library.ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for title, want := range map[string]bool{"A Wizard of Earthsea": true, "Tehanu": false} {
+		var got Book
+		f.getJSON(t, fmt.Sprintf("/v1/books/%d", f.book(t, title).ID), &got)
+		if got.InLibrary == nil || *got.InLibrary != want {
+			t.Errorf("%s: in_library = %v, want %v", title, got.InLibrary, want)
+		}
+	}
+	// Listings leave it out rather than resolve every book's path.
+	resp, body := f.do(t, "GET", "/v1/books", "", "")
+	if resp.StatusCode != 200 || strings.Contains(string(body), "in_library") {
+		t.Errorf("listing: %d, has in_library: %v", resp.StatusCode, strings.Contains(string(body), "in_library"))
 	}
 }

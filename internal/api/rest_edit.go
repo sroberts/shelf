@@ -44,6 +44,18 @@ func (s *Server) patchBook(w http.ResponseWriter, r *http.Request, user string) 
 	s.respond(w, r, res, err)
 }
 
+func (s *Server) deleteBook(w http.ResponseWriter, r *http.Request, user string) {
+	id, ok := s.pathID(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.svc.DeleteBook(id, user)
+	if err == nil && res.Cause != nil {
+		s.log.ErrorContext(r.Context(), "delete book: shelves not saved", "id", id, "err", res.Cause)
+	}
+	s.respond(w, r, res, err)
+}
+
 func (s *Server) getCover(w http.ResponseWriter, r *http.Request, _ string) {
 	id, ok := s.pathID(w, r)
 	if !ok {

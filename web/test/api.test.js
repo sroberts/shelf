@@ -32,6 +32,8 @@ test('messageFor prefers the server message', () => {
   assert.match(messageFor(0, null), /answering/);
   assert.match(messageFor(500, null), /500/);
   assert.equal(messageFor(500, null, 'custom'), 'custom');
+  // A bare "internal error" says nothing a person can act on.
+  assert.match(messageFor(500, { error: 'internal error' }), /Try again/);
 });
 
 test('request decodes JSON and sends JSON bodies', async () => {

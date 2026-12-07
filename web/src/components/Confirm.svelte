@@ -12,12 +12,17 @@
   let dialog = $state();
   let busy = $state(false);
   let error = $state('');
+  // A final error is one a retry would only repeat (the handler sets
+  // err.final): the confirm button goes, leaving Close.
+  let final = $state(false);
   let confirmButton = $state();
+  let cancelButton = $state();
 
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) {
       error = '';
+      final = false;
       dialog.showModal();
     }
     if (!open && dialog.open) dialog.close();
@@ -34,14 +39,15 @@
       open = false;
     } catch (err) {
       error = err?.message || 'That didn’t work. Try again.';
+      final = Boolean(err?.final);
     } finally {
       busy = false;
     }
     // Disabling the button while busy dropped focus to the body; put it back
-    // on the button, so the alert is heard and a retry is one key away.
+    // on whichever button is the way on: retry, or Close after a final error.
     if (error) {
       await tick();
-      confirmButton?.focus();
+      (final ? cancelButton : confirmButton)?.focus();
     }
   }
 </script>
@@ -63,8 +69,10 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </div>
   <div class="actions">
-    <button class="btn" onclick={() => (open = false)} disabled={busy}>Cancel</button>
-    <button class="btn {danger ? 'danger' : 'primary'}" bind:this={confirmButton} onclick={confirm} disabled={busy}>{busy && busyLabel ? busyLabel : confirmLabel}</button>
+    <button class="btn" bind:this={cancelButton} onclick={() => (open = false)} disabled={busy}>{final ? 'Close' : 'Cancel'}</button>
+    {#if !final}
+      <button class="btn {danger ? 'danger' : 'primary'}" bind:this={confirmButton} onclick={confirm} disabled={busy}>{busy && busyLabel ? busyLabel : confirmLabel}</button>
+    {/if}
   </div>
 </dialog>
 

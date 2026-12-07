@@ -115,6 +115,11 @@ type Book struct {
 	Genre       string            `json:"genre,omitempty"`
 	Percent     *float64          `json:"percent_read,omitempty"`
 	Reading     *Reading          `json:"reading,omitempty"`
+	// InLibrary says whether the file is inside the library folder, which is
+	// what decides whether it can be deleted from here. Set only on a single
+	// book: the check resolves symlinks, which is cheap once and not for
+	// every book in a listing.
+	InLibrary *bool `json:"in_library,omitempty"`
 }
 
 // Reading is where a reader last was in a book.
@@ -254,6 +259,8 @@ func (s *Service) Book(id int64, user, caller string) (*Book, error) {
 	}
 	_, byDoc := s.progressFor(user, caller)
 	out := s.convertOne(b, byDoc)
+	in := library.InRoot(s.LibraryRoot, b.Path)
+	out.InLibrary = &in
 	return &out, nil
 }
 

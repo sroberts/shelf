@@ -17,6 +17,9 @@ export class ApiError extends Error {
 
 /** The message a person should read for a failed request. */
 export function messageFor(status, body, fallback) {
+  // The server says only "internal error" for a 500 and logs the cause; tell
+  // the person what they can do about it instead.
+  if (status >= 500 && body?.error === 'internal error') return 'Something went wrong on the server. Try again, or check shelf’s log.';
   if (body && typeof body.error === 'string' && body.error) return capitalise(body.error);
   if (fallback) return fallback;
   switch (status) {

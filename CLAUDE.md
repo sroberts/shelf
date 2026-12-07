@@ -146,7 +146,9 @@ so REST, MCP and the UI cannot drift apart. The UI's contract is `openapi.json`.
 - **Remote syncs are jobs**, one per device at a time, run on the server's background context and
   waited for on shutdown. A request never holds a sync open, because a first sync of a large
   library takes far longer than any proxy waits.
-- **MCP `sync_to_device` defaults to `dry_run`.** An agent's first call can only plan.
+- **MCP `sync_to_device` and `delete_book` default to `dry_run`.** An agent's first call can only plan.
+- **Deleting a book never touches a device.** `DELETE /v1/books/{id}` and `delete_book` remove the file and
+  its index row as `shelf rm` does, and save `shelves.toml`. The reader's copy goes only through a planned sync with prune.
 - **Uploads stream to `cache/uploads`** and are moved into the library by the naming template, like
   `shelf import --move`. A file whose hash is already indexed is refused, not added beside it.
 - **Metadata edits never move a file**, and carry the book's AI genre to its new hash.

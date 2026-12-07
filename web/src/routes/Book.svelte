@@ -1,10 +1,11 @@
 <script>
   import { tick } from 'svelte';
-  import { Download, Pencil, ArrowLeft, Plus, X } from '@lucide/svelte';
+  import { Download, Pencil, ArrowLeft, Plus, X, Trash2 } from '@lucide/svelte';
   import { api, fileUrl } from '../lib/api.js';
   import { session, feature, toast, refreshStats } from '../lib/session.svelte.js';
   import { authors, seriesLabel, bytes, year, percent, relativeTime, dateLabel, genreLabel, splitList } from '../lib/format.js';
   import { shelfPath } from '../lib/routes.js';
+  import { navigate } from '../lib/router.svelte.js';
   import { writeLibraryParams } from '../lib/query.js';
   import Cover from '../components/Cover.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
@@ -21,6 +22,7 @@
   let manual = $state([]); // manual shelves: { name, has }
   let addTo = $state('');
   let confirmClear = $state(false);
+  let confirmDelete = $state(false);
   let editing = $state(false);
   let saving = $state(false);
   let form = $state(/** @type {any} */ ({}));
@@ -80,6 +82,18 @@
       await api.clearProgress(id);
       toast('Reading position cleared.');
       await load();
+    } catch (err) {
+      toast(err.message, 'error');
+      throw err;
+    }
+  }
+
+  async function del() {
+    try {
+      await api.deleteBook(id);
+      toast(`Deleted ${book.title}.`);
+      refreshStats();
+      navigate('/', { replace: true });
     } catch (err) {
       toast(err.message, 'error');
       throw err;
@@ -194,6 +208,7 @@
         {#if canEdit}
           <button class="btn large" onclick={startEdit}><Pencil size={16} /> Edit details</button>
         {/if}
+        <button class="btn large danger" onclick={() => (confirmDelete = true)}><Trash2 size={16} /> Delete</button>
       </div>
 
       {#if feature('progress') || reading}
@@ -275,6 +290,15 @@
     confirmLabel="Clear position"
     danger
     onconfirm={clearProgress}
+  />
+
+  <Confirm
+    bind:open={confirmDelete}
+    title="Delete {book.title}?"
+    body="This removes the file from the library on disk and takes the book off every shelf. It cannot be undone. A copy already on the reader stays there until a sync with prune on removes it."
+    confirmLabel="Delete book"
+    danger
+    onconfirm={del}
   />
 {/if}
 

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Books can be deleted from the web UI (a Delete button on the book's page, behind a confirmation), the REST API (`DELETE /v1/books/{id}`) and MCP (`delete_book`, which only names the book unless called with `dry_run: false`). As with `shelf rm`, the file is removed from disk, the book leaves every manual shelf, and a copy already on a reader stays until a sync with prune.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added

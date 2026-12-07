@@ -337,3 +337,38 @@ func removeStaged(uploads []Upload) {
 		os.Remove(filepath.Dir(u.Path))
 	}
 }
+
+// DeleteBook removes a book's file from the library and its row from the
+// index, as `shelf rm` does, and returns the book as it was.
+//
+// Its copy on a reader stays until a sync with prune removes it. A delete
+// here never reaches the device itself, which is the executor's job and goes
+// through the plan like every other change to it.
+func (s *Service) DeleteBook(id int64, caller string) (*Book, error) {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+
+	b, err := s.DB.ByID(id)
+	if errors.Is(err, library.ErrNotFound) {
+		return nil, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, byDoc := s.progressFor("", caller)
+	out := s.convertOne(b, byDoc)
+
+	if err := s.DB.DeleteBook(b.Path); err != nil {
+		return nil, fmt.Errorf("delete %s: %w", s.relPath(b.Path), err)
+	}
+	library.PruneEmptyDirs(s.LibraryRoot, b.Path)
+
+	// The index dropped the book from its manual shelves; shelves.toml must
+	// agree, or the next load puts back a member whose file is gone.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.saveShelves(); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

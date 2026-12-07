@@ -109,6 +109,7 @@ var routes = []route{
 	{"POST", "/v1/books", false, (*Server).uploadBooks},
 	{"GET", "/v1/books/{id}", false, (*Server).getBook},
 	{"PATCH", "/v1/books/{id}", false, (*Server).patchBook},
+	{"DELETE", "/v1/books/{id}", false, (*Server).deleteBook},
 	{"GET", "/v1/books/{id}/file", false, (*Server).getBookFile},
 	{"GET", "/v1/books/{id}/cover", false, (*Server).getCover},
 	{"GET", "/v1/authors", false, (*Server).listAuthors},

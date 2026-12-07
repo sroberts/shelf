@@ -262,6 +262,33 @@
             "description": "the body was not application/json"
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteBook",
+        "summary": "Delete a book: its file leaves the library and it leaves the index",
+        "description": "As `shelf rm` does. It also leaves every manual shelf. A copy already on a reader stays there until a sync with prune removes it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
       }
     },
     "/v1/books/{id}/file": {

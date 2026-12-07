@@ -515,3 +515,60 @@ func TestMCPSyncDefaultsToAPreview(t *testing.T) {
 		t.Errorf("create_shelf on a taken name: %v", r)
 	}
 }
+
+func TestDeleteBookRemovesTheFileAndItsShelfPlace(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+	if err := f.db.AddToShelf("to-read", []string{b.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SaveShelves(); err != nil {
+		t.Fatal(err)
+	}
+
+	path := fmt.Sprintf("/v1/books/%d", b.ID)
+	if resp, body := f.do(t, "DELETE", path, "", ""); resp.StatusCode != 204 {
+		t.Fatalf("delete: %d %s", resp.StatusCode, body)
+	}
+	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
+		t.Errorf("file still on disk: %v", err)
+	}
+	// Its author folder is empty now, and goes with it; the root stays.
+	if _, err := os.Stat(filepath.Join(f.root, "Le Guin")); !os.IsNotExist(err) {
+		t.Errorf("empty author folder left behind: %v", err)
+	}
+	if _, err := os.Stat(f.root); err != nil {
+		t.Errorf("library root: %v", err)
+	}
+	if data, _ := os.ReadFile(f.shelfs); strings.Contains(string(data), "Earthsea") {
+		t.Errorf("shelves.toml still names the deleted book:\n%s", data)
+	}
+	if resp, _ := f.do(t, "GET", path, "", ""); resp.StatusCode != 404 {
+		t.Errorf("get after delete: %d, want 404", resp.StatusCode)
+	}
+	if resp, _ := f.do(t, "DELETE", path, "", ""); resp.StatusCode != 404 {
+		t.Errorf("second delete: %d, want 404", resp.StatusCode)
+	}
+}
+
+// An agent's first call can only look, as with sync_to_device.
+func TestMCPDeleteBookDefaultsToADryRun(t *testing.T) {
+	f := newRealFixture(t)
+	b := f.book(t, "A Wizard of Earthsea")
+
+	r := callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d}`, b.ID))
+	if r["isError"] != false || !strings.Contains(fmt.Sprint(r["structuredContent"]), "would_delete") {
+		t.Fatalf("delete_book: %v", r)
+	}
+	if _, err := os.Stat(b.Path); err != nil {
+		t.Fatalf("a dry run removed the file: %v", err)
+	}
+
+	r = callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d,"dry_run":false}`, b.ID))
+	if r["isError"] != false || !strings.Contains(fmt.Sprint(r["structuredContent"]), "deleted") {
+		t.Fatalf("delete_book dry_run false: %v", r)
+	}
+	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
+		t.Errorf("file still on disk: %v", err)
+	}
+}

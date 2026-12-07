@@ -144,6 +144,7 @@ export const api = {
   books: (params) => request('GET', withQuery('/v1/books', params)),
   book: (id, user) => request('GET', withQuery(`/v1/books/${id}`, { user })),
   updateBook: (id, patch) => request('PATCH', `/v1/books/${id}`, { body: patch }),
+  deleteBook: (id) => request('DELETE', `/v1/books/${id}`),
 
   authors: async () => (await request('GET', '/v1/authors')).authors ?? [],
   series: async () => (await request('GET', '/v1/series')).series ?? [],

@@ -449,6 +449,39 @@ var tools = []tool{
 		},
 	},
 	{
+		name: "delete_book", title: "Delete a book", destructive: true,
+		description: "Delete a book from the library: its file is removed from disk and it leaves the index and " +
+			"every manual shelf. This cannot be undone. A copy already on a reader stays until a sync with prune. " +
+			"dry_run defaults to true and only shows which book would go; pass dry_run false to delete it.",
+		schema: obj(map[string]any{
+			"id":      propBookID,
+			"dry_run": map[string]any{"type": "boolean", "default": true, "description": "show the book without deleting it"},
+		}, "id"),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
+			a, err := decode[struct {
+				ID     int64 `json:"id"`
+				DryRun *bool `json:"dry_run"`
+			}](args)
+			if err != nil {
+				return nil, err
+			}
+			// Like sync_to_device, an agent's first call can only look: a
+			// deleted file is gone, and nothing in shelf can bring it back.
+			if a.DryRun == nil || *a.DryRun {
+				b, err := svc.Book(a.ID, "", user)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"dry_run": true, "would_delete": b}, nil
+			}
+			b, err := svc.DeleteBook(a.ID, user)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"deleted": b}, nil
+		},
+	},
+	{
 		name: "clear_reading_progress", title: "Clear a reading position", destructive: true,
 		description: "Forget shelf's stored reading position for one book. The reader keeps its own position " +
 			"and sends it again the next time the book is open with sync on; use this for stale entries.",

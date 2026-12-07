@@ -50,6 +50,9 @@ func (s *Server) deleteBook(w http.ResponseWriter, r *http.Request, user string)
 		return
 	}
 	res, err := s.svc.DeleteBook(id, user)
+	if err == nil && res.Cause != nil {
+		s.log.ErrorContext(r.Context(), "delete book: shelves not saved", "id", id, "err", res.Cause)
+	}
 	s.respond(w, r, res, err)
 }
 

@@ -343,6 +343,11 @@ func removeStaged(uploads []Upload) {
 type Deleted struct {
 	Book    Book   `json:"deleted"`
 	Warning string `json:"warning,omitempty"`
+	// Cause is why the warning was raised, for the operator's log only. It is
+	// never sent: a failed shelves.toml write carries absolute host paths
+	// (os.PathError, a temp file's name) and SQLite text, which a 500 would
+	// have kept in the log too.
+	Cause error `json:"-"`
 }
 
 // DeleteBook removes a book's file from the library and its row from the
@@ -390,8 +395,8 @@ func (s *Service) DeleteBook(id int64, caller string) (*Deleted, error) {
 		// would retry into a 404 from a page whose book no longer exists. The
 		// rollback in saveShelves is still correct, because a member whose
 		// file is not indexed is skipped on load, and the next save drops it.
-		return &Deleted{Book: out, Warning: fmt.Sprintf(
-			"deleted %s, but %v; it may still be listed on a shelf until the next shelf change", s.relPath(b.Path), err)}, nil
+		return &Deleted{Book: out, Cause: err, Warning: fmt.Sprintf(
+			"deleted %s, but shelves.toml could not be saved; it may still be listed on a shelf until the next shelf change", s.relPath(b.Path))}, nil
 	}
 	return &Deleted{Book: out}, nil
 }

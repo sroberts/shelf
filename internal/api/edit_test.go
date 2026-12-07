@@ -601,6 +601,35 @@ func TestDeleteBookSaysTheFileWentWhenShelvesWillNotSave(t *testing.T) {
 	}
 }
 
+// The warning reaches the client, so it must not carry the save's error text:
+// a failed shelves.toml write is an os.PathError naming an absolute host path,
+// which the 500 this used to be kept in the operator's log.
+func TestDeleteBookWarningDoesNotLeakTheSaveError(t *testing.T) {
+	f := newRealFixture(t)
+	secret := filepath.Join(f.root, "..", "state", ".shelves.toml.123")
+	f.svc.SaveShelves = func() error {
+		return &os.PathError{Op: "write", Path: secret, Err: errors.New("no space left on device")}
+	}
+
+	a := f.book(t, "A Wizard of Earthsea")
+	resp, body := f.do(t, "DELETE", fmt.Sprintf("/v1/books/%d", a.ID), "", "")
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "warning") {
+		t.Fatalf("delete: %d %s", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), secret) || strings.Contains(string(body), "no space") {
+		t.Errorf("REST warning leaks the save error: %s", body)
+	}
+
+	b := f.book(t, "notes")
+	r := callTool(t, f.fixture, "delete_book", fmt.Sprintf(`{"id":%d,"dry_run":false}`, b.ID))
+	if r["isError"] != false || !strings.Contains(fmt.Sprint(r["structuredContent"]), "warning") {
+		t.Fatalf("delete_book: %v", r)
+	}
+	if out := fmt.Sprint(r); strings.Contains(out, secret) || strings.Contains(out, "no space") {
+		t.Errorf("MCP result leaks the save error: %s", out)
+	}
+}
+
 // The index keeps books a scan of some other directory found, and a delete
 // removes whatever path the row holds. Neither REST nor MCP may reach a file
 // outside the library root, and the refusal must not tell the caller where

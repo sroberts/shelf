@@ -177,6 +177,9 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest, user string) (any
 			args = json.RawMessage("{}")
 		}
 		out, err := tools[idx].call(ctx, s.svc, args, user)
+		if d, ok := out.(*Deleted); ok && d != nil && d.Cause != nil {
+			s.log.ErrorContext(ctx, "mcp tool: shelves not saved", "tool", p.Name, "err", d.Cause)
+		}
 		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrBadRequest) && !errors.Is(err, ErrConflict) {
 			// The client is told only "internal error", as REST does; the
 			// cause belongs in the operator's log, or it is lost entirely.

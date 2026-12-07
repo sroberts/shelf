@@ -277,7 +277,41 @@ func (m *libraryModel) syncCursor() {
 }
 
 func (m libraryModel) Update(ctx context.Context, msg tea.Msg) (libraryModel, tea.Cmd) {
+	m, cmd := m.update(ctx, msg)
+	// Whatever moved the cursor, the panel may now show a book whose cover it
+	// does not hold. Checking once here covers every path that calls
+	// syncCursor without threading a command back through each of them.
+	if load := m.loadCover(); load != nil {
+		cmd = tea.Batch(cmd, load)
+	}
+	return m, cmd
+}
+
+// loadCover fetches the cover of the book in the detail panel, when the panel
+// will draw one and does not have it. A listing carries no cover bytes, so this
+// is a small read for one row, run as a command like every other index read.
+func (m libraryModel) loadCover() tea.Cmd {
+	b, ok := m.detail.wantCover()
+	if !ok {
+		return nil
+	}
+	m.detail.pending[b.SHA256] = true
+	db, id, sum := m.app.DB, b.ID, b.SHA256
+	return func() tea.Msg {
+		img, _, err := db.Cover(id)
+		if err != nil {
+			img = nil
+		}
+		return coverLoadedMsg{sum: sum, img: img}
+	}
+}
+
+func (m libraryModel) update(ctx context.Context, msg tea.Msg) (libraryModel, tea.Cmd) {
 	switch msg := msg.(type) {
+	case coverLoadedMsg:
+		m.detail.coverArrived(msg)
+		return m, nil
+
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.filter.SetWidth(msg.Width - 4)

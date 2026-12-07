@@ -331,7 +331,7 @@ func applyEPUBMetadata(b *Book, osPath string, covers bool) error {
 // every later scan from reopening the file to find out again.
 func coverOf(f *epub.File) []byte {
 	// A missing or undecodable cover is normal and must not fail the scan.
-	if thumb, err := f.CoverThumbnailPNG(epub.DefaultThumbnailWidth); err == nil && len(thumb) > 0 {
+	if thumb, err := f.CoverThumbnail(epub.DefaultThumbnailWidth); err == nil && len(thumb) > 0 {
 		return thumb
 	}
 	return []byte{}

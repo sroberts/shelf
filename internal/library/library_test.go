@@ -613,7 +613,7 @@ func TestScanExtractsCovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b.Cover) != 0 {
+	if b.HasCover() {
 		t.Errorf("expected no cover for a book without one")
 	}
 }

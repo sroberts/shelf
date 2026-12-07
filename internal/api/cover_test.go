@@ -100,7 +100,7 @@ func TestPatchBookKeepsItsCover(t *testing.T) {
 		t.Fatalf("upload: %d %+v", resp.StatusCode, res)
 	}
 	before := f.book(t, "Dune")
-	if len(before.Cover) == 0 {
+	if !before.HasCover() {
 		t.Fatal("precondition: the uploaded book has no cover")
 	}
 

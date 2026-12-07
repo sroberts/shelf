@@ -8,19 +8,25 @@ import (
 	"path"
 	"strings"
 
-	"golang.org/x/image/draw"
+	"image/color"
+	"image/jpeg"
 
-	"image/png"
+	"golang.org/x/image/draw"
 
 	// Decoders for the other formats that appear as EPUB cover art.
 	_ "image/gif"
-	_ "image/jpeg"
+	_ "image/png"
 
 	_ "golang.org/x/image/webp"
 )
 
 // DefaultThumbnailWidth is the width of cover thumbnails stored in the index.
 const DefaultThumbnailWidth = 256
+
+// thumbnailQuality is the JPEG quality of stored thumbnails. Cover art is
+// photographic, which PNG compresses badly: on a real 706-book library PNG
+// thumbnails averaged 160 KB and grew the index from 1.2 MB to 114 MB.
+const thumbnailQuality = 82
 
 // Cover images larger than this are almost certainly not cover images.
 const maxCoverSize = 64 << 20
@@ -106,9 +112,9 @@ func (f *File) CoverImage() (image.Image, error) {
 	return img, nil
 }
 
-// CoverThumbnailPNG returns the cover downscaled to width, encoded as PNG. It
-// never upscales: a cover smaller than the target is returned at its own size.
-func (f *File) CoverThumbnailPNG(width int) ([]byte, error) {
+// CoverThumbnail returns the cover downscaled to width, encoded as JPEG. It
+// never upscales: a cover smaller than the target keeps its own size.
+func (f *File) CoverThumbnail(width int) ([]byte, error) {
 	img, err := f.CoverImage()
 	if err != nil {
 		return nil, err
@@ -116,7 +122,7 @@ func (f *File) CoverThumbnailPNG(width int) ([]byte, error) {
 	if width <= 0 {
 		width = DefaultThumbnailWidth
 	}
-	return encodePNG(Thumbnail(img, width))
+	return encodeThumbnail(Thumbnail(img, width))
 }
 
 // Thumbnail scales img to the given width, preserving aspect ratio. Images
@@ -139,12 +145,20 @@ func Thumbnail(img image.Image, width int) image.Image {
 	return dst
 }
 
-// encodePNG encodes an image as PNG with maximum compression, since thumbnails
-// are written once into the index and read many times.
-func encodePNG(img image.Image) ([]byte, error) {
+// encodeThumbnail encodes a thumbnail as 8-bit JPEG.
+//
+// The image is drawn onto white first. JPEG has no alpha channel, and the
+// encoder drops alpha rather than compositing it, so a cover with transparent
+// areas would otherwise come out with black ones. Drawing into a fresh RGBA
+// also brings a 16-bit source down to 8 bits, which is all a thumbnail needs.
+func encodeThumbnail(img image.Image) ([]byte, error) {
+	b := img.Bounds()
+	flat := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(flat, flat.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.Draw(flat, flat.Bounds(), img, b.Min, draw.Over)
+
 	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	if err := enc.Encode(&buf, img); err != nil {
+	if err := jpeg.Encode(&buf, flat, &jpeg.Options{Quality: thumbnailQuality}); err != nil {
 		return nil, fmt.Errorf("encode cover thumbnail: %w", err)
 	}
 	return buf.Bytes(), nil

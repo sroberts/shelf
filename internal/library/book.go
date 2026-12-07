@@ -71,12 +71,21 @@ type Book struct {
 	Identifiers map[string]string
 	AddedUnix   int64
 	Tags        []string
-	// Cover is a PNG thumbnail. Nil means covers were not extracted, and an
-	// upsert then keeps whatever cover the row already had. Empty and non-nil
-	// means the book was checked and has none.
-	Cover    []byte
-	MetaJSON string
+	// Cover is the thumbnail to store, and is only ever written: reads leave
+	// it nil, because loading every cover to list a library made each listing
+	// carry the whole library's art. Fetch the bytes with DB.Cover.
+	//
+	// On upsert, nil means covers were not extracted and the row keeps the
+	// cover it had. Empty and non-nil means the book was checked and has none.
+	Cover []byte
+	// CoverType is the stored cover's media type, or empty when the book has
+	// none. Reads fill it from the blob's first bytes without loading the rest.
+	CoverType string
+	MetaJSON  string
 }
+
+// HasCover reports whether the index holds a cover for the book.
+func (b *Book) HasCover() bool { return b.CoverType != "" }
 
 // DisplayTitle falls back to the filename for books with no title metadata,
 // since an empty column in a book list is useless.
@@ -270,6 +279,27 @@ func (db *DB) Snapshot() (PathIndex, error) {
 	return out, rows.Err()
 }
 
+// Cover returns the stored cover thumbnail of the book with the given id, and
+// its media type. A book without one returns nil and an empty type; an id that
+// matches no book returns ErrNotFound.
+func (db *DB) Cover(id int64) ([]byte, string, error) {
+	var (
+		blob []byte
+		typ  string
+	)
+	err := db.sql.QueryRow(`SELECT cover_blob, `+coverTypeColumn+` FROM books WHERE id = ?`, id).Scan(&blob, &typ)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("read cover of book %d: %w", id, err)
+	}
+	if typ == "" {
+		return nil, "", nil
+	}
+	return blob, typ, nil
+}
+
 // setCover stores a cover for an indexed book without touching its other
 // columns. An empty, non-nil cover records that the book has none.
 func (db *DB) setCover(path string, cover []byte) error {
@@ -283,8 +313,17 @@ func (db *DB) setCover(path string, cover []byte) error {
 }
 
 const bookColumns = `id, sha256, doc_id, path, size, mtime_unix, format, title, author_sort, authors,
- series, series_index, language, publisher, pubdate, identifiers, added_unix, cover_blob,
+ series, series_index, language, publisher, pubdate, identifiers, added_unix, ` + coverTypeColumn + `,
  meta_json, tags_flat`
+
+// coverTypeColumn sniffs a cover's type in SQL so that a listing never reads
+// the blob itself. Older indexes hold PNG thumbnails and newer ones JPEG, and
+// both stay valid, so the type comes from the bytes rather than an assumption.
+const coverTypeColumn = `CASE
+   WHEN cover_blob IS NULL OR length(cover_blob) = 0 THEN ''
+   WHEN substr(cover_blob, 1, 3) = X'FFD8FF' THEN 'image/jpeg'
+   WHEN substr(cover_blob, 1, 8) = X'89504E470D0A1A0A' THEN 'image/png'
+   ELSE 'application/octet-stream' END`
 
 // defaultOrder sorts the way a reader browsing a shelf would expect: by author,
 // then within an author by series and series position, then by title.
@@ -333,13 +372,12 @@ func scanBook(rows *sql.Rows) (*Book, error) {
 		title, authorSort, authors, series, language        sql.NullString
 		publisher, pubdate, identifiers, metaJSON, tagsFlat sql.NullString
 		seriesIndex                                         sql.NullFloat64
-		cover                                               []byte
 	)
 
 	if err := rows.Scan(
 		&b.ID, &b.SHA256, &docID, &b.Path, &b.Size, &b.MTimeUnix, &format, &title, &authorSort, &authors,
 		&series, &seriesIndex, &language, &publisher, &pubdate, &identifiers, &b.AddedUnix,
-		&cover, &metaJSON, &tagsFlat,
+		&b.CoverType, &metaJSON, &tagsFlat,
 	); err != nil {
 		return nil, fmt.Errorf("scan book row: %w", err)
 	}
@@ -354,7 +392,6 @@ func scanBook(rows *sql.Rows) (*Book, error) {
 	b.Publisher = publisher.String
 	b.PubDate = pubdate.String
 	b.MetaJSON = metaJSON.String
-	b.Cover = cover
 
 	if err := unmarshalSlice(authors.String, &b.Authors); err != nil {
 		return nil, err

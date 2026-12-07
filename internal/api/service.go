@@ -534,7 +534,7 @@ func (s *Service) convertOne(b *library.Book, byDoc map[string]kosync.Progress) 
 		AddedUnix:   b.AddedUnix,
 	}
 	out.Description = description(b.MetaJSON)
-	out.HasCover = len(b.Cover) > 0
+	out.HasCover = b.HasCover()
 	out.Genre, _ = s.genre(b.SHA256)
 	if p, ok := byDoc[b.DocID]; ok && b.DocID != "" {
 		pct := p.Percentage * 100

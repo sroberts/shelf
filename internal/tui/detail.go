@@ -57,6 +57,44 @@ type detailModel struct {
 	// includes the size because a resize invalidates the pixels, not just the
 	// layout.
 	covers map[string]string
+
+	// art holds cover bytes by content hash, fetched one book at a time as the
+	// cursor reaches it, because a listing no longer carries covers. A nil
+	// entry records a book whose fetch found nothing, so it is not asked for
+	// again. A map is a reference, so the copies Bubble Tea makes of this
+	// model all see the same entries; only Update writes to it.
+	art map[string][]byte
+	// pending marks covers requested and not yet arrived, so holding a key
+	// down issues one fetch per book rather than one per frame.
+	pending map[string]bool
+}
+
+// coverLoadedMsg delivers a fetched cover. A nil img means the book had none
+// or the read failed; either way the panel shows no art for it.
+type coverLoadedMsg struct {
+	sum string
+	img []byte
+}
+
+// wantCover reports the book whose cover the panel needs and does not hold.
+func (m detailModel) wantCover() (*library.Book, bool) {
+	b := m.book
+	if b == nil || !b.HasCover() || m.graphics == GraphicsNone || !m.visible {
+		return nil, false
+	}
+	if _, have := m.art[b.SHA256]; have || m.pending[b.SHA256] {
+		return nil, false
+	}
+	return b, true
+}
+
+// coverArrived stores a fetched cover and redraws if it is for this book.
+func (m *detailModel) coverArrived(msg coverLoadedMsg) {
+	delete(m.pending, msg.sum)
+	m.art[msg.sum] = msg.img
+	if m.book != nil && m.book.SHA256 == msg.sum {
+		m.refresh()
+	}
 }
 
 // newDetailModel builds the panel with cover art off.
@@ -78,6 +116,8 @@ func newDetailModel(styles Styles, graphics GraphicsMode) detailModel {
 		graphics: graphics,
 		visible:  true,
 		covers:   map[string]string{},
+		art:      map[string][]byte{},
+		pending:  map[string]bool{},
 		now:      time.Now,
 	}
 }
@@ -333,7 +373,13 @@ func (m detailModel) fields() string {
 // looks like a failure, whereas no box looks like a book without a cover.
 func (m detailModel) cover() string {
 	b := m.book
-	if len(b.Cover) == 0 || m.graphics == GraphicsNone {
+	if !b.HasCover() || m.graphics == GraphicsNone {
+		return ""
+	}
+	// Not fetched yet: draw nothing now and let the arrival redraw. Nothing
+	// is cached, so the art appears as soon as its bytes do.
+	data := m.art[b.SHA256]
+	if len(data) == 0 {
 		return ""
 	}
 
@@ -348,7 +394,7 @@ func (m detailModel) cover() string {
 		return cached
 	}
 
-	img, _, err := image.Decode(bytes.NewReader(b.Cover))
+	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		m.covers[key] = ""
 		return ""

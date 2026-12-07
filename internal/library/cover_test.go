@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -88,7 +89,15 @@ func coverOfPath(t *testing.T, db *DB, path string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b.Cover
+	img, typ, err := db.Cover(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (len(img) > 0) != b.HasCover() || (typ != "") != b.HasCover() {
+		t.Errorf("listing says HasCover=%v (type %q), the cover read %d bytes of %q",
+			b.HasCover(), b.CoverType, len(img), typ)
+	}
+	return img
 }
 
 func coverUnknown(t *testing.T, db *DB, path string) bool {
@@ -152,7 +161,7 @@ func TestRescanWithoutCoversKeepsCover(t *testing.T) {
 	if b.Title != "Covered, Revised" {
 		t.Errorf("title = %q, the rescan did not re-read metadata", b.Title)
 	}
-	if len(b.Cover) == 0 {
+	if len(coverOfPath(t, db, path)) == 0 {
 		t.Error("a rescan without covers erased the stored cover")
 	}
 }
@@ -238,5 +247,71 @@ func TestNoCoversSkipsBackfill(t *testing.T) {
 	}
 	if len(coverOfPath(t, db, path)) != 0 {
 		t.Error("a --no-covers scan extracted a cover")
+	}
+}
+
+// A listing must not carry cover bytes. With covers on by default, reading
+// cover_blob for every row made `shelf ls` on 706 books twenty times slower
+// and held the whole library's art in memory to answer "has a cover?".
+func TestListingsCarryNoCoverBytes(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.epub")
+	writeCoveredEPUB(t, path, "Covered")
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := db.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 {
+		t.Fatalf("listed %d books", len(all))
+	}
+	b := all[0]
+	if b.Cover != nil {
+		t.Errorf("a listing carried %d cover bytes", len(b.Cover))
+	}
+	if b.CoverType != "image/jpeg" {
+		t.Errorf("CoverType = %q, want image/jpeg", b.CoverType)
+	}
+	img, typ, err := db.Cover(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if typ != "image/jpeg" || len(img) < 3 || img[0] != 0xFF || img[1] != 0xD8 {
+		t.Errorf("Cover returned %d bytes of %q, want a JPEG", len(img), typ)
+	}
+}
+
+// Indexes backfilled before thumbnails were JPEG hold PNG. Those stay valid
+// and keep their real type rather than being relabelled.
+func TestOlderPNGCoverKeepsItsType(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 6))); err != nil {
+		t.Fatal(err)
+	}
+	db := openTestDB(t)
+	b := &Book{SHA256: "ab", Path: "/lib/old.epub", Format: FormatEPUB, Title: "Old", Cover: buf.Bytes()}
+	if err := db.Upsert(b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ByID(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CoverType != "image/png" {
+		t.Errorf("CoverType = %q, want image/png", got.CoverType)
+	}
+	if img, typ, err := db.Cover(b.ID); err != nil || typ != "image/png" || !bytes.Equal(img, buf.Bytes()) {
+		t.Errorf("Cover = %d bytes, %q, %v", len(img), typ, err)
+	}
+}
+
+func TestCoverOfAMissingBookIsNotFound(t *testing.T) {
+	db := openTestDB(t)
+	if _, _, err := db.Cover(999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }

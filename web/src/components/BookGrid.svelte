@@ -74,11 +74,19 @@
     }
   }
 
+  /* A flex column, not a grid: WebKit (every iPad browser) sized the grid's
+     title row too short beside the aspect-ratio tile, so the line-clamped title
+     was clipped under the author line. */
   .card {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 0.15rem;
     color: inherit;
     text-decoration: none;
+  }
+
+  .card > * {
+    flex: none;
   }
 
   .tile {

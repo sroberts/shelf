@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sroberts/shelf/internal/pdfcover/pdftest"
 )
 
 // writeCoveredEPUB creates a minimal EPUB 3 whose manifest declares a PNG
@@ -313,5 +315,90 @@ func TestCoverOfAMissingBookIsNotFound(t *testing.T) {
 	db := openTestDB(t)
 	if _, _, err := db.Cover(999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func writePDF(t *testing.T, path string, p pdftest.Page) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := pdftest.Write(path, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A PDF whose page 1 is a page-sized picture, a scan or an exported ebook,
+// gets that picture as its cover. A typeset PDF is recorded as checked and
+// coverless, so it is not reopened by every scan.
+func TestScanExtractsPDFCovers(t *testing.T) {
+	root := t.TempDir()
+	scan := filepath.Join(root, "scan.pdf")
+	paper := filepath.Join(root, "paper.pdf")
+	writePDF(t, scan, pdftest.Page{Width: 432, Height: 648, ImageWidth: 600, ImageHeight: 900})
+	writePDF(t, paper, pdftest.Page{Width: 612, Height: 792, Text: "Abstract"})
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cover := coverOfPath(t, db, scan)
+	if len(cover) == 0 {
+		t.Fatal("a PDF whose first page is a picture got no cover")
+	}
+	if _, format, err := image.Decode(bytes.NewReader(cover)); err != nil || format != "jpeg" {
+		t.Errorf("stored PDF cover is %q, %v; want a JPEG thumbnail", format, err)
+	}
+	if len(coverOfPath(t, db, paper)) != 0 {
+		t.Error("a typeset PDF got a cover")
+	}
+	if coverUnknown(t, db, paper) {
+		t.Error("a typeset PDF was left marked as never checked")
+	}
+}
+
+// PDFs indexed before they had covers are backfilled like EPUBs were.
+func TestScanBackfillsPDFCovers(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "scan.pdf")
+	writePDF(t, path, pdftest.Page{Width: 432, Height: 648, ImageWidth: 600, ImageHeight: 900})
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !coverUnknown(t, db, path) {
+		t.Fatal("a scan without covers should leave the PDF's cover unchecked")
+	}
+	res, err := db.Scan(context.Background(), root, ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CoversFilled != 1 || res.Updated != 0 {
+		t.Errorf("want one cover filled without re-indexing, got %+v", res)
+	}
+	if len(coverOfPath(t, db, path)) == 0 {
+		t.Error("the backfill did not store the PDF's cover")
+	}
+}
+
+// TXT and XTC have no cover shelf can read, so the backfill must not reopen
+// them on every scan looking for one.
+func TestBackfillSkipsFormatsWithoutCovers(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.txt", "b.xtc"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := openTestDB(t)
+	for i := 0; i < 2; i++ {
+		res, err := db.Scan(context.Background(), root, ScanOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.CoversFilled != 0 || len(res.Errors) != 0 {
+			t.Errorf("scan %d: %+v", i, res)
+		}
 	}
 }

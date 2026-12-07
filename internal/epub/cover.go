@@ -119,6 +119,12 @@ func (f *File) CoverThumbnail(width int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ThumbnailJPEG(img, width)
+}
+
+// ThumbnailJPEG downscales img to width and encodes it the way every cover in
+// the index is stored, so a cover found in a PDF looks like one from an EPUB.
+func ThumbnailJPEG(img image.Image, width int) ([]byte, error) {
 	if width <= 0 {
 		width = DefaultThumbnailWidth
 	}

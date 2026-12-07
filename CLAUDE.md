@@ -49,6 +49,9 @@ back the other way; the device is a dumb, path-stable target.
 - `internal/library` — SQLite index, scan, search, shelves, import, naming templates.
 - `internal/device` — HTTP client, discovery, WebSocket upload, firmware gating.
 - `internal/convert` — PDF to EPUB, compiled in, cached and quality-assessed.
+- `internal/pdfcover` — a PDF's cover, when page 1 is a page-shaped picture with no visible text
+  on it. No rasterizer: it uses pdfcpu, already compiled in through decant. `pdftest` writes the
+  one-page PDFs its tests use.
 - `internal/kosync` — KOReader progress sync: document ids, store, and an embedded server.
 - `internal/opds` — the library published as an OPDS 1.2 catalog, served by `shelf serve`.
 - `internal/sync` — manifest, planner, executor.

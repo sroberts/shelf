@@ -14,6 +14,7 @@ import (
 
 	"github.com/sroberts/shelf/internal/epub"
 	"github.com/sroberts/shelf/internal/kosync"
+	"github.com/sroberts/shelf/internal/pdfcover"
 )
 
 // ScanOptions controls a library scan.
@@ -61,7 +62,7 @@ type ScanResult struct {
 	Unchanged int
 	Removed   int
 	Skipped   int
-	// CoversFilled counts unchanged EPUBs whose cover had never been looked
+	// CoversFilled counts unchanged books whose cover had never been looked
 	// for, typically because an older shelf indexed them without covers.
 	CoversFilled int
 	Errors       []ScanError
@@ -153,12 +154,13 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 		prev, existing := known[canonical]
 		if existing && !opts.Deep &&
 			prev.Size == info.Size() && prev.MTimeUnix == info.ModTime().Unix() {
-			// The one exception to not opening an unchanged file: an EPUB
+			// The one exception to not opening an unchanged file: a book
 			// whose cover was never looked for. This is the backfill for a
-			// library indexed while covers were opt-in, and it runs once per
-			// book, because a book with no cover is stored as an empty blob.
-			if !opts.NoCovers && format == FormatEPUB && prev.CoverUnknown {
-				filled, err := db.fillCover(path, canonical)
+			// library indexed while covers were opt-in, or before PDFs had
+			// covers, and it runs once per book, because a book with no
+			// cover is stored as an empty blob.
+			if !opts.NoCovers && hasCovers(format) && prev.CoverUnknown {
+				filled, err := db.fillCover(path, canonical, format)
 				if err != nil {
 					res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
 					report(path, ActionFailed, err)
@@ -275,13 +277,19 @@ func indexFile(osPath, canonical string, size, mtime int64, format Format, cover
 		Format:    format,
 	}
 
-	if format == FormatEPUB {
+	switch format {
+	case FormatEPUB:
 		if err := applyEPUBMetadata(b, osPath, covers); err != nil {
 			// A book whose metadata will not parse is still a book. Index it
 			// by filename rather than dropping it from the library.
 			b.Title = titleFromFilename(osPath)
 		}
-	} else {
+	case FormatPDF:
+		b.Title = titleFromFilename(osPath)
+		if covers {
+			b.Cover = pdfCoverOf(osPath)
+		}
+	default:
 		b.Title = titleFromFilename(osPath)
 	}
 
@@ -337,15 +345,33 @@ func coverOf(f *epub.File) []byte {
 	return []byte{}
 }
 
-// fillCover extracts the cover of an indexed EPUB whose file has not changed
+// hasCovers reports whether shelf can find a cover in a format. TXT has
+// none, and XTC is opaque by design (spec 14.4).
+func hasCovers(f Format) bool { return f == FormatEPUB || f == FormatPDF }
+
+// pdfCoverOf returns a PDF's cover thumbnail, or an empty non-nil slice when
+// page 1 carries no picture of the page: see coverOf for why empty matters.
+func pdfCoverOf(osPath string) []byte {
+	if thumb, err := pdfcover.Thumbnail(osPath, epub.DefaultThumbnailWidth); err == nil && len(thumb) > 0 {
+		return thumb
+	}
+	return []byte{}
+}
+
+// fillCover extracts the cover of an indexed book whose file has not changed
 // and stores it, without re-reading anything else. It reports whether a cover
 // was found. A file that will not open is recorded as having no cover rather
 // than failing: the full index pass already accepted it as a book.
-func (db *DB) fillCover(osPath, canonical string) (bool, error) {
+func (db *DB) fillCover(osPath, canonical string, format Format) (bool, error) {
 	cover := []byte{}
-	if f, err := epub.Open(osPath); err == nil {
-		cover = coverOf(f)
-		f.Close()
+	switch format {
+	case FormatEPUB:
+		if f, err := epub.Open(osPath); err == nil {
+			cover = coverOf(f)
+			f.Close()
+		}
+	case FormatPDF:
+		cover = pdfCoverOf(osPath)
 	}
 	if err := db.setCover(canonical, cover); err != nil {
 		return false, err

@@ -49,11 +49,8 @@ func (s *Server) deleteBook(w http.ResponseWriter, r *http.Request, user string)
 	if !ok {
 		return
 	}
-	if _, err := s.svc.DeleteBook(id, user); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	res, err := s.svc.DeleteBook(id, user)
+	s.respond(w, r, res, err)
 }
 
 func (s *Server) getCover(w http.ResponseWriter, r *http.Request, _ string) {

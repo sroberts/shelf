@@ -37,14 +37,10 @@
 
   async function clear() {
     const e = clearing;
-    try {
-      await api.clearProgress(e.book.id, user);
-      list.books = list.books.filter((x) => x.book.id !== e.book.id);
-      toast('Reading position cleared.');
-    } catch (err) {
-      toast(err.message, 'error');
-      throw err;
-    }
+    // A failure throws into the dialog, which shows it.
+    await api.clearProgress(e.book.id, user);
+    list.books = list.books.filter((x) => x.book.id !== e.book.id);
+    toast('Reading position cleared.');
   }
 
   // The accounts are known, so the switcher offers them rather than asking

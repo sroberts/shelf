@@ -21,7 +21,7 @@ export function messageFor(status, body, fallback) {
   if (fallback) return fallback;
   switch (status) {
     case 0:
-      return 'Shelf isn’t answering. Check the connection and try again.';
+      return 'shelf isn’t answering. Check the connection and try again.';
     case 401:
       return 'Your sign-in has ended.';
     case 404:

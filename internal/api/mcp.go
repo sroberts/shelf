@@ -474,11 +474,7 @@ var tools = []tool{
 				}
 				return map[string]any{"dry_run": true, "would_delete": b}, nil
 			}
-			b, err := svc.DeleteBook(a.ID, user)
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{"deleted": b}, nil
+			return svc.DeleteBook(a.ID, user)
 		},
 	},
 	{

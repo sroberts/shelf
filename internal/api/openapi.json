@@ -279,8 +279,24 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "deleted"
+          "200": {
+            "description": "Deleted. `warning` is set when the file went but shelves.toml could not be saved; the delete is not undone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["deleted"],
+                  "properties": {
+                    "deleted": {
+                      "$ref": "#/components/schemas/Book"
+                    },
+                    "warning": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

@@ -528,7 +528,7 @@ func TestDeleteBookRemovesTheFileAndItsShelfPlace(t *testing.T) {
 	}
 
 	path := fmt.Sprintf("/v1/books/%d", b.ID)
-	if resp, body := f.do(t, "DELETE", path, "", ""); resp.StatusCode != 204 {
+	if resp, body := f.do(t, "DELETE", path, "", ""); resp.StatusCode != 200 {
 		t.Fatalf("delete: %d %s", resp.StatusCode, body)
 	}
 	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
@@ -575,7 +575,7 @@ func TestMCPDeleteBookDefaultsToADryRun(t *testing.T) {
 }
 
 // A delete cannot be rolled back once the file is gone, so a shelves.toml that
-// will not save must not be reported as a delete that failed.
+// will not save is reported as a delete that happened, with a warning.
 func TestDeleteBookSaysTheFileWentWhenShelvesWillNotSave(t *testing.T) {
 	f := newRealFixture(t)
 	b := f.book(t, "A Wizard of Earthsea")
@@ -587,9 +587,9 @@ func TestDeleteBookSaysTheFileWentWhenShelvesWillNotSave(t *testing.T) {
 	}
 	f.svc.SaveShelves = func() error { return errors.New("disk full") }
 
-	_, err := f.svc.DeleteBook(b.ID, "reader")
-	if err == nil || !strings.HasPrefix(err.Error(), "deleted ") {
-		t.Fatalf("err = %v, want one saying the book was deleted", err)
+	res, err := f.svc.DeleteBook(b.ID, "reader")
+	if err != nil || res == nil || !strings.HasPrefix(res.Warning, "deleted ") {
+		t.Fatalf("DeleteBook = %+v, %v; want a delete that happened, with a warning", res, err)
 	}
 	if _, err := os.Stat(b.Path); !os.IsNotExist(err) {
 		t.Errorf("file still on disk: %v", err)

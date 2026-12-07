@@ -338,13 +338,20 @@ func removeStaged(uploads []Upload) {
 	}
 }
 
+// Deleted reports a delete: the book as it was, and a warning when the file
+// went but something after it did not.
+type Deleted struct {
+	Book    Book   `json:"deleted"`
+	Warning string `json:"warning,omitempty"`
+}
+
 // DeleteBook removes a book's file from the library and its row from the
 // index, as `shelf rm` does, and returns the book as it was.
 //
 // Its copy on a reader stays until a sync with prune removes it. A delete
 // here never reaches the device itself, which is the executor's job and goes
 // through the plan like every other change to it.
-func (s *Service) DeleteBook(id int64, caller string) (*Book, error) {
+func (s *Service) DeleteBook(id int64, caller string) (*Deleted, error) {
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
 
@@ -360,7 +367,7 @@ func (s *Service) DeleteBook(id int64, caller string) (*Book, error) {
 	// row holds. Only a book inside the library root goes from here; anything
 	// else is the local operator's to remove with `shelf rm`.
 	if !library.InRoot(s.LibraryRoot, b.Path) {
-		return nil, fmt.Errorf("%w: book %d is outside the library folder; remove it with shelf rm", ErrConflict, id)
+		return nil, fmt.Errorf("%w: this book's file is outside the library folder, so it can't be deleted from here. Run “shelf rm id:%d” on the server instead", ErrConflict, id)
 	}
 	_, byDoc := s.progressFor("", caller)
 	out := s.convertOne(b, byDoc)
@@ -378,10 +385,13 @@ func (s *Service) DeleteBook(id int64, caller string) (*Book, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.saveShelves(); err != nil {
-		// The file is already gone and cannot be put back, so say so rather
-		// than report a delete that failed. The rollback in saveShelves is
-		// still correct: a member whose file is not indexed is skipped.
-		return nil, fmt.Errorf("deleted %s, but %w", s.relPath(b.Path), err)
+		// The file is already gone and cannot be put back, so this is a
+		// delete that happened, not one that failed: a client told otherwise
+		// would retry into a 404 from a page whose book no longer exists. The
+		// rollback in saveShelves is still correct, because a member whose
+		// file is not indexed is skipped on load, and the next save drops it.
+		return &Deleted{Book: out, Warning: fmt.Sprintf(
+			"deleted %s, but %v; it may still be listed on a shelf until the next shelf change", s.relPath(b.Path), err)}, nil
 	}
-	return &out, nil
+	return &Deleted{Book: out}, nil
 }

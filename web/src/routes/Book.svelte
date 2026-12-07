@@ -78,26 +78,31 @@
   }
 
   async function clearProgress() {
-    try {
-      await api.clearProgress(id);
-      toast('Reading position cleared.');
-      await load();
-    } catch (err) {
-      toast(err.message, 'error');
-      throw err;
-    }
+    // A failure throws into the dialog, which shows it.
+    await api.clearProgress(id);
+    toast('Reading position cleared.');
+    await load();
   }
 
   async function del() {
+    const title = book.title;
     try {
-      await api.deleteBook(id);
-      toast(`Deleted ${book.title}.`);
-      refreshStats();
-      navigate('/', { replace: true });
+      const res = await api.deleteBook(id);
+      // A warning means the file went but saving shelves.toml did not. The
+      // delete still happened, so it is told as one, not as an error.
+      toast(
+        res?.warning
+          ? `Deleted ${title}, but shelf couldn’t save the shelf list, so it may still appear on a shelf until you next change one.`
+          : `Deleted ${title}. The reader keeps its copy until a sync with removal on.`,
+      );
     } catch (err) {
-      toast(err.message, 'error');
-      throw err;
+      // Gone already (another tab, the CLI, a scan): the outcome asked for.
+      // Anything else throws into the dialog, which shows it.
+      if (err.status !== 404) throw err;
+      toast(`${title} was already deleted.`);
     }
+    refreshStats();
+    navigate('/', { replace: true });
   }
 
   async function startEdit() {
@@ -166,6 +171,17 @@
   const reading = $derived(book?.reading ?? (book?.percent_read !== undefined ? { percent: book.percent_read } : null));
   const canEdit = $derived(book?.format === 'epub');
 
+  // What the reader stands to lose, by book (principle 1), in the words the
+  // Readers page uses for the option that would take it. Whether the book is
+  // on a reader at all is not known here, so without a position it says "if".
+  const prune = '“Also remove books that aren’t in…”';
+  const readerNote = $derived.by(() => {
+    const pct = reading ? percent(reading.percent) : '';
+    if (!pct) return `If it’s on a reader, it stays there until you sync with ${prune} on.`;
+    const where = reading.device ? ` on ${reading.device}` : '';
+    return `Your place (${pct}${where}) is safe until you sync with ${prune} on, which deletes the reader’s copy and the place with it.`;
+  });
+
   // Identifier schemes as people know them; anything else is shown as an
   // identifier with its scheme beside it, rather than as a bare label.
   const knownIds = { isbn: 'ISBN', uuid: 'UUID', asin: 'ASIN', doi: 'DOI', calibre: 'Calibre id', google: 'Google Books' };
@@ -208,7 +224,7 @@
         {#if canEdit}
           <button class="btn large" onclick={startEdit}><Pencil size={16} /> Edit details</button>
         {/if}
-        <button class="btn large danger" onclick={() => (confirmDelete = true)}><Trash2 size={16} /> Delete</button>
+        <button class="btn large ghost danger-text" onclick={() => (confirmDelete = true)}><Trash2 size={16} /> Delete book</button>
       </div>
 
       {#if feature('progress') || reading}
@@ -294,12 +310,15 @@
 
   <Confirm
     bind:open={confirmDelete}
-    title="Delete {book.title}?"
-    body="This removes the file from the library on disk and takes the book off every shelf. It cannot be undone. A copy already on the reader stays there until a sync with prune on removes it."
+    title="Delete “{book.title}”?"
+    body="This removes the file from the library on disk and takes the book off every shelf. It cannot be undone."
     confirmLabel="Delete book"
+    busyLabel="Deleting…"
     danger
     onconfirm={del}
-  />
+  >
+    <p class="muted small">{readerNote}</p>
+  </Confirm>
 {/if}
 
 <dialog bind:this={editDialog} class="edit" onclose={() => (editing = false)} aria-labelledby="edit-h">

@@ -71,9 +71,21 @@ type Book struct {
 	Identifiers map[string]string
 	AddedUnix   int64
 	Tags        []string
-	Cover       []byte
-	MetaJSON    string
+	// Cover is the thumbnail to store, and is only ever written: reads leave
+	// it nil, because loading every cover to list a library made each listing
+	// carry the whole library's art. Fetch the bytes with DB.Cover.
+	//
+	// On upsert, nil means covers were not extracted and the row keeps the
+	// cover it had. Empty and non-nil means the book was checked and has none.
+	Cover []byte
+	// CoverType is the stored cover's media type, or empty when the book has
+	// none. Reads fill it from the blob's first bytes without loading the rest.
+	CoverType string
+	MetaJSON  string
 }
+
+// HasCover reports whether the index holds a cover for the book.
+func (b *Book) HasCover() bool { return b.CoverType != "" }
 
 // DisplayTitle falls back to the filename for books with no title metadata,
 // since an empty column in a book list is useless.
@@ -140,7 +152,16 @@ ON CONFLICT(path) DO UPDATE SET
   format=excluded.format, title=excluded.title, author_sort=excluded.author_sort,
   authors=excluded.authors, series=excluded.series, series_index=excluded.series_index,
   language=excluded.language, publisher=excluded.publisher, pubdate=excluded.pubdate,
-  identifiers=excluded.identifiers, cover_blob=excluded.cover_blob,
+  identifiers=excluded.identifiers,
+  -- A scan that skipped covers binds NULL, and must not erase a cover found
+  -- earlier: a metadata edit rescans the book, and used to strip its cover.
+  -- But only while the bytes are the same. A file whose content changed may
+  -- have a new cover, and keeping the old one would also mark it checked, so
+  -- no later scan would look again; it goes back to NULL for the next scan
+  -- with covers to fill. (SQLite evaluates every SET against the row as it
+  -- was, so books.sha256 is the old hash.)
+  cover_blob=CASE WHEN excluded.cover_blob IS NOT NULL THEN excluded.cover_blob
+                  WHEN excluded.sha256 = books.sha256 THEN books.cover_blob END,
   meta_json=excluded.meta_json, tags_flat=excluded.tags_flat
 RETURNING id`
 
@@ -238,12 +259,18 @@ type PathState struct {
 	Size      int64
 	MTimeUnix int64
 	SHA256    string
+	// CoverUnknown is true when the cover was never looked for (a NULL
+	// cover_blob), as opposed to looked for and absent (an empty one).
+	CoverUnknown bool
 }
 
 // Snapshot loads the stat-level state of every indexed book. Scanning compares
 // against this in memory rather than issuing a query per file.
 func (db *DB) Snapshot() (PathIndex, error) {
-	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256 FROM books`)
+	// typeof rather than IS NULL: SQLite answers typeof (and length) from the
+	// record header, but IS NULL loads the whole blob, overflow pages and
+	// all, which made every scan read the library's cover art.
+	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256, typeof(cover_blob) = 'null' FROM books`)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot index: %w", err)
 	}
@@ -253,7 +280,7 @@ func (db *DB) Snapshot() (PathIndex, error) {
 	for rows.Next() {
 		var path string
 		var st PathState
-		if err := rows.Scan(&st.ID, &path, &st.Size, &st.MTimeUnix, &st.SHA256); err != nil {
+		if err := rows.Scan(&st.ID, &path, &st.Size, &st.MTimeUnix, &st.SHA256, &st.CoverUnknown); err != nil {
 			return nil, err
 		}
 		out[path] = st
@@ -261,9 +288,58 @@ func (db *DB) Snapshot() (PathIndex, error) {
 	return out, rows.Err()
 }
 
+// Cover returns the stored cover thumbnail of the book with the given id, and
+// its media type. A book without one returns nil and an empty type; an id that
+// matches no book returns ErrNotFound.
+func (db *DB) Cover(id int64) ([]byte, string, error) {
+	var (
+		blob []byte
+		typ  string
+	)
+	err := db.sql.QueryRow(`SELECT cover_blob, `+coverTypeColumn+` FROM books WHERE id = ?`, id).Scan(&blob, &typ)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("read cover of book %d: %w", id, err)
+	}
+	if typ == "" {
+		return nil, "", nil
+	}
+	return blob, typ, nil
+}
+
+// setCover stores a cover for an indexed book without touching its other
+// columns. An empty, non-nil cover records that the book has none.
+func (db *DB) setCover(path string, cover []byte) error {
+	if cover == nil {
+		cover = []byte{}
+	}
+	if _, err := db.sql.Exec(`UPDATE books SET cover_blob = ? WHERE path = ?`, cover, NormalizePath(path)); err != nil {
+		return fmt.Errorf("store cover for %s: %w", path, err)
+	}
+	return nil
+}
+
 const bookColumns = `id, sha256, doc_id, path, size, mtime_unix, format, title, author_sort, authors,
- series, series_index, language, publisher, pubdate, identifiers, added_unix, cover_blob,
+ series, series_index, language, publisher, pubdate, identifiers, added_unix, ` + coverTypeColumn + `,
  meta_json, tags_flat`
+
+// coverTypeColumn sniffs a cover's type in SQL, so a listing never carries
+// cover bytes into Go. Older indexes hold PNG thumbnails and newer ones JPEG,
+// and both stay valid, so the type comes from the bytes rather than an
+// assumption.
+//
+// SQLite still reads each cover from disk to answer substr: only length and
+// typeof are answered from the record header. A book without a cover costs
+// nothing, because the length test comes first. A cover_type column filled at
+// write time would make listings free; it waits on a schema change, which
+// today rebuilds the index and drops shelf members (issue 57).
+const coverTypeColumn = `CASE
+   WHEN coalesce(length(cover_blob), 0) = 0 THEN ''
+   WHEN substr(cover_blob, 1, 3) = X'FFD8FF' THEN 'image/jpeg'
+   WHEN substr(cover_blob, 1, 8) = X'89504E470D0A1A0A' THEN 'image/png'
+   ELSE 'application/octet-stream' END`
 
 // defaultOrder sorts the way a reader browsing a shelf would expect: by author,
 // then within an author by series and series position, then by title.
@@ -312,13 +388,12 @@ func scanBook(rows *sql.Rows) (*Book, error) {
 		title, authorSort, authors, series, language        sql.NullString
 		publisher, pubdate, identifiers, metaJSON, tagsFlat sql.NullString
 		seriesIndex                                         sql.NullFloat64
-		cover                                               []byte
 	)
 
 	if err := rows.Scan(
 		&b.ID, &b.SHA256, &docID, &b.Path, &b.Size, &b.MTimeUnix, &format, &title, &authorSort, &authors,
 		&series, &seriesIndex, &language, &publisher, &pubdate, &identifiers, &b.AddedUnix,
-		&cover, &metaJSON, &tagsFlat,
+		&b.CoverType, &metaJSON, &tagsFlat,
 	); err != nil {
 		return nil, fmt.Errorf("scan book row: %w", err)
 	}
@@ -333,7 +408,6 @@ func scanBook(rows *sql.Rows) (*Book, error) {
 	b.Publisher = publisher.String
 	b.PubDate = pubdate.String
 	b.MetaJSON = metaJSON.String
-	b.Cover = cover
 
 	if err := unmarshalSlice(authors.String, &b.Authors); err != nil {
 		return nil, err

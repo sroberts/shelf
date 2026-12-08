@@ -40,6 +40,12 @@ type detailModel struct {
 	syncGlyph string
 	readPct   float64
 	hasRead   bool
+	reading   readingInfo
+	genre     string
+
+	// now is the clock relative times are measured against, a field so a
+	// test can pin it.
+	now func() time.Time
 
 	width, height int
 	visible       bool
@@ -51,6 +57,44 @@ type detailModel struct {
 	// includes the size because a resize invalidates the pixels, not just the
 	// layout.
 	covers map[string]string
+
+	// art holds cover bytes by content hash, fetched one book at a time as the
+	// cursor reaches it, because a listing no longer carries covers. A nil
+	// entry records a book whose fetch found nothing, so it is not asked for
+	// again. A map is a reference, so the copies Bubble Tea makes of this
+	// model all see the same entries; only Update writes to it.
+	art map[string][]byte
+	// pending marks covers requested and not yet arrived, so holding a key
+	// down issues one fetch per book rather than one per frame.
+	pending map[string]bool
+}
+
+// coverLoadedMsg delivers a fetched cover. A nil img means the book had none
+// or the read failed; either way the panel shows no art for it.
+type coverLoadedMsg struct {
+	sum string
+	img []byte
+}
+
+// wantCover reports the book whose cover the panel needs and does not hold.
+func (m detailModel) wantCover() (*library.Book, bool) {
+	b := m.book
+	if b == nil || !b.HasCover() || m.graphics == GraphicsNone || !m.visible {
+		return nil, false
+	}
+	if _, have := m.art[b.SHA256]; have || m.pending[b.SHA256] {
+		return nil, false
+	}
+	return b, true
+}
+
+// coverArrived stores a fetched cover and redraws if it is for this book.
+func (m *detailModel) coverArrived(msg coverLoadedMsg) {
+	delete(m.pending, msg.sum)
+	m.art[msg.sum] = msg.img
+	if m.book != nil && m.book.SHA256 == msg.sum {
+		m.refresh()
+	}
 }
 
 // newDetailModel builds the panel with cover art off.
@@ -72,6 +116,9 @@ func newDetailModel(styles Styles, graphics GraphicsMode) detailModel {
 		graphics: graphics,
 		visible:  true,
 		covers:   map[string]string{},
+		art:      map[string][]byte{},
+		pending:  map[string]bool{},
+		now:      time.Now,
 	}
 }
 
@@ -114,6 +161,16 @@ func (m *detailModel) setBook(b *library.Book, glyph string, pct float64, hasRea
 	if !same {
 		m.vp.GotoTop()
 	}
+	m.refresh()
+}
+
+// setExtra adds what the book row does not carry: where its reading position
+// came from, and its AI genre.
+func (m *detailModel) setExtra(r readingInfo, genre string) {
+	if m.reading == r && m.genre == genre {
+		return
+	}
+	m.reading, m.genre = r, genre
 	m.refresh()
 }
 
@@ -206,8 +263,18 @@ func (m detailModel) content() string {
 func (m detailModel) readingProgress() string {
 	label := m.styles.StatLabel.Render("READING")
 	pct := kosync.FormatPercent(m.readPct)
-	return label + "  " + m.styles.StatValue.Render(pct) + "\n" +
-		m.bar.ViewAs(clampFloat(m.readPct/100, 0, 1))
+	line := label + "  " + m.styles.StatValue.Render(pct)
+	var from []string
+	if m.reading.device != "" {
+		from = append(from, m.reading.device)
+	}
+	if when := relativeTime(m.reading.updated, m.now()); when != "" {
+		from = append(from, when)
+	}
+	if len(from) > 0 {
+		line += "  " + m.styles.Subtle.Render(strings.Join(from, " · "))
+	}
+	return line + "\n" + m.bar.ViewAs(clampFloat(m.readPct/100, 0, 1))
 }
 
 // syncLine says where this book stands against the device, in words.
@@ -266,6 +333,9 @@ func (m detailModel) fields() string {
 	if b.AddedUnix > 0 {
 		rows = append(rows, [2]string{"ADDED", time.Unix(b.AddedUnix, 0).Format("2006-01-02")})
 	}
+	if m.genre != "" {
+		rows = append(rows, [2]string{"GENRE", m.genre})
+	}
 	if b.Language != "" {
 		rows = append(rows, [2]string{"LANGUAGE", b.Language})
 	}
@@ -303,7 +373,13 @@ func (m detailModel) fields() string {
 // looks like a failure, whereas no box looks like a book without a cover.
 func (m detailModel) cover() string {
 	b := m.book
-	if len(b.Cover) == 0 || m.graphics == GraphicsNone {
+	if !b.HasCover() || m.graphics == GraphicsNone {
+		return ""
+	}
+	// Not fetched yet: draw nothing now and let the arrival redraw. Nothing
+	// is cached, so the art appears as soon as its bytes do.
+	data := m.art[b.SHA256]
+	if len(data) == 0 {
 		return ""
 	}
 
@@ -318,7 +394,7 @@ func (m detailModel) cover() string {
 		return cached
 	}
 
-	img, _, err := image.Decode(bytes.NewReader(b.Cover))
+	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		m.covers[key] = ""
 		return ""
@@ -337,4 +413,24 @@ func clampFloat(v, lo, hi float64) float64 {
 		return hi
 	}
 	return v
+}
+
+// relativeTime renders when a reading position was synced, as a short age.
+func relativeTime(unix int64, now time.Time) string {
+	if unix <= 0 {
+		return ""
+	}
+	d := now.Sub(time.Unix(unix, 0))
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	case d < 30*24*time.Hour:
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	default:
+		return time.Unix(unix, 0).Format("2006-01-02")
+	}
 }

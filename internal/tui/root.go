@@ -176,7 +176,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ready = true
 		m.help.SetWidth(msg.Width)
 		m.propagateSize()
-		return m, nil
+		// A wider window can open the detail panel. The library model
+		// fetches covers from its own Update, which a resize never reaches,
+		// so ask here or the cover waits for the next key.
+		return m, m.library.loadCover()
 
 	case tea.BackgroundColorMsg:
 		m.setStyles(DefaultStyles(msg.IsDark()))
@@ -190,6 +193,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statsMsg:
 		m.stats = msg.stats
 		return m, nil
+
+	case libraryChangedMsg:
+		// A book action changed the library: reload the table and the
+		// header counts, both off the UI thread.
+		m.status = msg.status
+		m.err = nil
+		return m, tea.Batch(m.library.load(m.ctx), m.loadStats())
 
 	case spinner.TickMsg:
 		// The spinner animates only while something is actually in flight, so

@@ -55,10 +55,50 @@ func PruneEmptyDirs(root, path string) {
 	root = NormalizePath(root)
 	dir := filepath.Dir(NormalizePath(path))
 	for dir != root && withinRoot(root, dir) {
+		// os.Remove unlinks a symlink whatever it points at, empty or not,
+		// so only a real directory is a candidate: a linked folder in the
+		// library is the operator's arrangement, not shelf's to tidy away.
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			break
+		}
 		// os.Remove only removes empty directories; it fails if non-empty.
 		if err := os.Remove(dir); err != nil {
 			break
 		}
 		dir = filepath.Dir(dir)
 	}
+}
+
+// InRoot reports whether path, once symlinks are resolved, lies strictly
+// under root.
+//
+// The index may hold books outside the library (a scan of another directory
+// adds them, and a later scan of the root leaves them alone), so a row's path
+// says nothing about where its file is. Anything that removes files on a
+// remote caller's say-so checks here first. Symlinks are resolved on root and
+// on the file's directory, so a linked folder that leads out of the library
+// counts as outside it. The file itself is not resolved: removing a symlink
+// removes the link, not what it points at.
+func InRoot(root, path string) bool {
+	if root == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	clean := NormalizePath(path)
+	if clean == NormalizePath(root) || !withinRoot(root, clean) {
+		return false
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if os.IsNotExist(err) {
+		// Nothing is left on disk to remove, so the lexical check, which
+		// passed, is all there is to go on.
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	return withinRoot(realRoot, NormalizePath(dir))
 }

@@ -179,7 +179,10 @@ Rescan is cheap: stat every file, compare `(size, mtime)`, and hash only when th
 
 - Parse `META-INF/container.xml` → OPF path → Dublin Core fields, `<meta>` refinements (EPUB 3 `belongs-to-collection` for series, `calibre:series` legacy meta for compatibility with existing libraries).
 - Write back by rewriting the OPF entry inside the zip and repacking with `archive/zip`, preserving the `mimetype` entry first and stored (not deflated). Getting this wrong breaks EPUB validity, so it needs a dedicated test with a golden file.
-- Cover extraction: OPF `<meta name="cover">` → manifest item, or the `properties="cover-image"` item in EPUB 3. Downscale to 256 px wide PNG for the index.
+- Cover extraction: OPF `<meta name="cover">` → manifest item, or the `properties="cover-image"` item in EPUB 3. Downscale to 256 px wide JPEG for the index, drawn onto white first because JPEG has no alpha.
+- PDF covers are found, not rendered: shelf has no rasterizer. When page 1 stands portrait and draws an image shaped like the page (within 15%), at least 150 px a side, and sets no visible text, that image is the cover; a /Rotate turns it upright. This covers scans and ebooks exported to PDF. Text in render mode 3 is the invisible OCR layer on a scan and does not count. Visible text means a typeset page, or a title over a background picture, which as a thumbnail would be the background alone. Those PDFs, and landscape ones, keep the title stand-in. `internal/cover` does this with pdfcpu, which decant already compiles in.
+- An XTC's cover is its first page, read as the firmware reads it (14.4).
+- `cover_blob` is NULL when no one has looked for a cover and empty when the book has none. A scan fills in NULLs for EPUB, PDF and XTC once. TXT has no cover.
 - Never rewrite a file just to normalize metadata during sync. Metadata writes are an explicit user action.
 
 ---
@@ -500,7 +503,11 @@ first written, which pushed packaging to M7; it was never dropped.
 1. **Firmware API drift.** CrossPoint is under heavy development (1,000+ commits, active PR queue). Pin a tested version in `compat.go`, gate on the `version` string, and fail loudly on unknown majors rather than guessing.
 2. **Dotfile marker readability.** Verify on hardware whether `/.shelf/` is downloadable when `showHiddenFiles` is enabled. Default to the visible `/shelf/` folder until proven otherwise.
 3. **No device-side hashing.** Verification requires downloading the file back. Accept size-based detection as the default and make `--verify` opt-in.
-4. **`.xtc`/`.xtch` is undocumented here.** Treat it as an opaque passthrough format: index it, sync it, never parse or generate it.
+4. **`.xtc`/`.xtch` is undocumented here.** Treat it as an opaque passthrough format: index it, sync it, never generate or rewrite it.
+   **Narrowed for covers.** `internal/cover` reads the header, the first page table entry and that
+   page's bitmap, the same three things the firmware reads to draw an XTC's cover, with the layout
+   taken from the firmware's `lib/Xtc` parser. Nothing else in an XTC is parsed, and the file is
+   still synced byte for byte.
 5. **Panel dimensions for X3 and X4** are not in the docs reviewed. Read them off the hardware and put them in the profile config table rather than hardcoding a guess.
    **Answered for X4; closed as unmeasurable for X3.** X4 is 480x800, taken from the CrossPoint
    firmware by way of `decant`'s crosspoint profile, and is in `x4-v1`. X3 cannot be measured here —

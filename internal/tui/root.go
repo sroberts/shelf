@@ -176,7 +176,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ready = true
 		m.help.SetWidth(msg.Width)
 		m.propagateSize()
-		return m, nil
+		// A wider window can open the detail panel. The library model
+		// fetches covers from its own Update, which a resize never reaches,
+		// so ask here or the cover waits for the next key.
+		return m, m.library.loadCover()
 
 	case tea.BackgroundColorMsg:
 		m.setStyles(DefaultStyles(msg.IsDark()))

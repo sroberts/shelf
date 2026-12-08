@@ -60,6 +60,31 @@ func TestDetailFetchesTheCoverOnDemand(t *testing.T) {
 	}
 }
 
+// The root handles a resize itself and never passes it to the library model,
+// whose Update is where covers are asked for. A resize must ask too, or a
+// panel opened by widening the window stays blank until a key is pressed.
+func TestResizeFetchesTheCover(t *testing.T) {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 60)), nil); err != nil {
+		t.Fatal(err)
+	}
+	b := richBook()
+	b.Cover = buf.Bytes()
+	app := testApp(t, b)
+	app.Config.UI.Graphics = string(GraphicsNone)
+	m := started(t, app)
+
+	m.library.detail.graphics = GraphicsBlocks
+	next, cmd := m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	if cmd == nil {
+		t.Fatal("a resize did not ask for the cover the panel now shows")
+	}
+	m = runCmd(t, next, cmd).(Model)
+	if !bytes.Equal(m.library.detail.art[b.SHA256], buf.Bytes()) {
+		t.Error("the cover did not arrive after a resize")
+	}
+}
+
 // A book the listing says has no cover is never fetched.
 func TestDetailDoesNotFetchWithoutACover(t *testing.T) {
 	app := testApp(t, &library.Book{

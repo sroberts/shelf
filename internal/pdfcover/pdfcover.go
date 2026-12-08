@@ -273,10 +273,13 @@ const maxFormBytes = 4 << 20
 //
 // Only XObjects that a content stream names with Do are looked at. A page's
 // resources can list far more than it draws, inherited from the page tree.
-func scanPage(xt *model.XRefTable, content []byte, res types.Dict, spend *budget) (imgs []candidate, text int, err error) {
+func scanPage(xt *model.XRefTable, content []byte, res types.Dict, spend *budget) (imgs []candidate, text int, spent error) {
 	seen := map[int]bool{}
 	var walk func(content []byte, res types.Dict, depth int)
 	walk = func(content []byte, res types.Dict, depth int) {
+		if spent != nil {
+			return
+		}
 		n, drawn := scanContent(content)
 		text += n
 		if res == nil || len(drawn) == 0 {
@@ -309,12 +312,14 @@ func scanPage(xt *model.XRefTable, content []byte, res types.Dict, spend *budget
 				if depth >= maxFormDepth {
 					continue
 				}
+				// A form that cannot be read in full, because it overruns
+				// the budget or will not decode, may hold text this page
+				// sets, so the page is not taken for a cover.
 				if derr := spend.decode(sd, maxFormBytes); derr != nil {
-					if errors.Is(derr, errBudget) {
-						err = derr
-						return
-					}
-					continue
+					// Not err: the walk declares its own, which would
+					// swallow this.
+					spent = derr
+					return
 				}
 				// A form without resources of its own uses the page's.
 				inner, _ := xt.DereferenceDict(sd.Dict["Resources"])
@@ -326,7 +331,7 @@ func scanPage(xt *model.XRefTable, content []byte, res types.Dict, spend *budget
 		}
 	}
 	walk(content, res, 0)
-	return imgs, text, err
+	return imgs, text, spent
 }
 
 // pageContent returns page 1's content streams joined, decoded within the

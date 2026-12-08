@@ -96,6 +96,24 @@ func TestStreamLongerThanTheFileIsRefused(t *testing.T) {
 	hostile(t, objs)
 }
 
+// Forms drawn on the page that together overrun the content budget. The
+// page also draws a page-sized picture, so if the overrun were dropped the
+// picture would become the cover of a page that was never read in full.
+func TestFormsOverrunningTheBudgetMeanNoCover(t *testing.T) {
+	form := zeros(t, 2<<20)
+	pixels := zeros(t, 600*900*3)
+	content := "q /F1 Do /F2 Do /F3 Do Q q 432 0 0 648 0 0 cm /Im1 Do Q"
+	objs := catalogAndPage("4 0 R", "<< /XObject << /F1 5 0 R /F2 6 0 R /F3 7 0 R /Im1 8 0 R >> >>")
+	objs = append(objs, pdftest.Object{Dict: fmt.Sprintf("<< /Length %d >>", len(content)), Data: []byte(content)})
+	for i := 0; i < 3; i++ {
+		objs = append(objs, pdftest.Object{Dict: fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] "+
+			"/Filter /FlateDecode /Length %d >>", len(form)), Data: form})
+	}
+	objs = append(objs, pdftest.Object{Dict: fmt.Sprintf("<< /Type /XObject /Subtype /Image /Width 600 /Height 900 "+
+		"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>", len(pixels)), Data: pixels})
+	hostile(t, objs)
+}
+
 // A page-sized image whose dictionary passes every check, but whose
 // compressed stream inflates far past what its size could need.
 func TestImageStreamThatInflatesPastItsSizeIsRefused(t *testing.T) {

@@ -14,7 +14,7 @@ body {
   margin: 0;
   background: var(--ground);
   color: var(--ink);
-  font: 400 var(--text-body) / 1.5 var(--sans);
+  font: 400 var(--text-body) / var(--leading) var(--sans);
   letter-spacing: -0.005em;
   -webkit-font-smoothing: antialiased;
   font-feature-settings: 'kern';
@@ -30,7 +30,7 @@ h1,
 h2,
 h3 {
   font-family: var(--sans);
-  font-weight: 650;
+  font-weight: var(--weight-strong);
   line-height: 1.15;
   margin: 0;
   text-wrap: balance;
@@ -77,8 +77,8 @@ kbd {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: var(--focus-off);
 }
 
 button,
@@ -96,7 +96,7 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  min-height: 2.25rem;
+  min-height: var(--control-h);
   padding: 0.4rem 0.95rem;
   border: 0;
   border-radius: var(--radius-pill);
@@ -108,8 +108,8 @@ textarea {
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background 0.15s var(--ease-out),
-    transform 0.1s var(--ease-out);
+    background var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 .btn:hover {
@@ -129,6 +129,7 @@ textarea {
 .btn.primary {
   background: var(--primary);
   color: var(--primary-ink);
+  box-shadow: var(--raise);
 }
 
 .btn.primary:hover {
@@ -153,14 +154,14 @@ textarea {
 }
 
 .btn.small {
-  min-height: 1.875rem;
+  min-height: calc(var(--control-h) * 5 / 6);
   padding: 0.2rem 0.7rem;
   font-size: var(--text-small);
 }
 
 .btn.icon {
   padding: 0.4rem;
-  min-width: 2.25rem;
+  min-width: var(--control-h);
 }
 
 /* Fields */
@@ -190,12 +191,12 @@ input[type='url'],
 select,
 textarea {
   width: 100%;
-  min-height: 2.5rem;
+  min-height: var(--field-h);
   padding: 0.45rem 0.75rem;
-  border: 1px solid var(--field-border);
+  border: var(--edge-w) solid var(--field-border);
   border-radius: 10px;
   background: var(--ground);
-  font-size: 1rem; /* 16px keeps iOS from zooming in on focus */
+  font-size: var(--text-body);
 }
 
 /* A select draws its own chevron, so it matches the rest of the controls
@@ -218,15 +219,15 @@ select {
 textarea {
   min-height: 7rem;
   resize: vertical;
-  line-height: 1.5;
+  line-height: var(--leading);
 }
 
 input:focus,
 select:focus,
 textarea:focus {
-  outline: 2px solid var(--focus);
-  outline-offset: -1px;
-  border-color: transparent;
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: var(--focus-off-field);
+  border-color: var(--focus-field-edge);
 }
 
 .check {
@@ -251,20 +252,31 @@ textarea:focus {
   input[type='number'],
   input[type='url'],
   select {
-    min-height: 2.75rem;
+    min-height: max(var(--field-h), 2.75rem);
   }
 
   .btn.small {
-    min-height: 2.75rem;
+    min-height: max(var(--control-h), 2.75rem);
   }
 
   .btn.icon {
-    min-width: 2.75rem;
+    min-width: max(var(--control-h), 2.75rem);
   }
 
   .check {
-    min-height: 2.75rem;
+    min-height: max(var(--control-h), 2.75rem);
     padding-top: 0.6rem;
+  }
+
+  /* 16px or more keeps iOS from zooming in on focus, under a compact theme
+     too. */
+  input[type='text'],
+  input[type='search'],
+  input[type='number'],
+  input[type='url'],
+  select,
+  textarea {
+    font-size: max(var(--text-body), 1rem);
   }
 
   .check input {
@@ -276,7 +288,7 @@ textarea:focus {
   summary,
   summary[class],
   .back {
-    min-height: 2.75rem !important; /* page styles set their own, smaller */
+    min-height: max(var(--control-h), 2.75rem) !important; /* page styles set their own, smaller */
     display: flex;
     align-items: center;
   }
@@ -286,7 +298,7 @@ textarea:focus {
 .panel {
   background: var(--tile);
   border-radius: var(--radius-tile);
-  padding: 1.5rem;
+  padding: var(--space-5);
 }
 
 .muted {
@@ -308,7 +320,7 @@ textarea:focus {
 
 .notice {
   border-radius: var(--radius);
-  padding: 0.75rem 1rem;
+  padding: var(--space-3) var(--space-4);
   background: var(--tile);
   color: var(--ink-2);
   font-size: var(--text-meta);
@@ -349,10 +361,11 @@ textarea:focus {
   flex: 1;
 }
 
+/* A dialog is a floating layer (tokens.css, --layer). */
 dialog {
-  border: 0;
+  border: var(--layer-edge-w) solid var(--layer-edge);
   border-radius: var(--radius-tile);
-  background: var(--ground);
+  background: var(--layer);
   color: var(--ink);
   padding: 0;
   width: min(32rem, calc(100vw - 2rem));
@@ -365,7 +378,7 @@ dialog::backdrop {
 }
 
 dialog[open] {
-  animation: rise 0.28s var(--ease-out);
+  animation: rise var(--dur) var(--ease-out);
 }
 
 @keyframes rise {
@@ -375,9 +388,31 @@ dialog[open] {
   }
 }
 
+/* The theme's durations are already 0ms here, but the keyframes (the
+   loading pulse among them) and the Showroom's own timings are not, so
+   everything stops on shelf's own say-so too. */
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* Icons. Lucide draws outline SVG in currentColor (fill none, stroke
+   currentColor), each beside a word or carrying an aria-label, and sets
+   each one's size in px as attributes. Under an Outpost theme (theme.js
+   marks the root) they take the theme's size, in em of the text beside
+   them, and its stroke, joins and caps. Lucide's grid is 24 units, so the
+   stroke is used as it is. An illustration rather than an icon beside a
+   word (the drop card's) keeps its size with .own-size. */
+:root[data-outpost-theme] svg.lucide {
+  stroke-width: var(--icon-stroke);
+  stroke-linejoin: var(--icon-join);
+  stroke-linecap: var(--icon-cap);
+}
+
+:root[data-outpost-theme] svg.lucide:not(.own-size) {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
 }

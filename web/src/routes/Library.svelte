@@ -303,7 +303,7 @@
 {#if dragging}
   <div class="drop" aria-hidden="true">
     <div class="drop-card">
-      <Upload size={32} strokeWidth={1.75} />
+      <Upload size={32} strokeWidth={1.75} class="own-size" />
       <p class="drop-title">Drop to add to the library</p>
       <p class="small muted">EPUB, PDF, TXT or XTC</p>
     </div>
@@ -317,8 +317,8 @@
   .head {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 1.5rem;
-    margin-bottom: 2rem;
+    gap: var(--space-5);
+    margin-bottom: var(--space-6);
   }
 
   .title-row {
@@ -354,13 +354,13 @@
     border-radius: var(--radius);
     background: var(--tile);
     color: var(--muted);
-    min-height: 2.75rem;
+    min-height: max(var(--field-h), 2.75rem);
   }
 
   .box:focus-within {
     background: var(--ground);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
+    outline: var(--focus-w) solid var(--focus);
+    outline-offset: var(--focus-off-inset);
   }
 
   .box input {
@@ -417,7 +417,7 @@
     border-radius: var(--radius-pill);
     background: var(--tile);
     color: var(--ink);
-    transition: background 0.15s;
+    transition: background var(--dur-fast) var(--ease-out);
   }
 
   .pill:hover {
@@ -430,7 +430,7 @@
     width: auto;
     field-sizing: content; /* as wide as the chosen option, not the longest */
     max-width: 14rem;
-    min-height: 2rem;
+    min-height: var(--control-h-tight);
     padding: 0.25rem 1.9rem 0.25rem 0.85rem;
     border: 0;
     border-radius: var(--radius-pill);
@@ -446,8 +446,8 @@
   }
 
   .pill:focus-within {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
+    outline: var(--focus-w) solid var(--focus);
+    outline-offset: var(--focus-off);
   }
 
   .pill :global(svg) {
@@ -487,20 +487,21 @@
     display: grid;
     place-items: center;
     width: 2.25rem;
-    height: 1.75rem;
+    height: calc(var(--control-h-tight) - 4px);
     border: 0;
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--muted);
     cursor: pointer;
     transition:
-      background 0.2s var(--ease-out),
-      color 0.15s;
+      background var(--dur-move) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
 
   .seg button[aria-pressed='true'] {
     background: var(--ground);
     color: var(--ink);
+    box-shadow: var(--raise);
   }
 
   /* A phone gets one row of filters that scrolls sideways, not a wall. */
@@ -547,12 +548,12 @@
 
   @media (pointer: coarse) {
     .pill select {
-      min-height: 2.75rem;
+      min-height: max(var(--control-h-tight), 2.75rem);
     }
 
     .seg button {
       width: 2.75rem;
-      height: 2.75rem;
+      height: max(calc(var(--control-h-tight) - 4px), 2.75rem);
     }
   }
 
@@ -579,7 +580,7 @@
   .uploading .bar div {
     height: 100%;
     background: var(--accent);
-    transition: width 0.2s var(--ease-out);
+    transition: width var(--dur-move) var(--ease-out);
   }
 
   .notice.error {
@@ -591,7 +592,7 @@
   }
 
   .tips-toggle :global(svg) {
-    transition: transform 0.2s var(--ease-out);
+    transition: transform var(--dur-move) var(--ease-out);
   }
 
   .tips-toggle[aria-expanded='true'] :global(svg) {
@@ -622,17 +623,18 @@
     justify-items: center;
     gap: 0.35rem;
     padding: 2.75rem 4rem;
+    border: var(--layer-edge-w) solid var(--layer-edge);
     border-radius: var(--radius-tile);
-    background: var(--ground);
+    background: var(--layer);
     box-shadow: var(--float);
     color: var(--ink);
-    animation: rise 0.3s var(--ease-out);
+    animation: rise var(--dur-enter) var(--ease-out);
   }
 
   .drop-title {
     margin-top: 0.5rem;
     font-size: var(--text-title);
-    font-weight: 650;
+    font-weight: var(--weight-strong);
     letter-spacing: -0.015em;
   }
 

@@ -7,10 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- PDFs get covers too, when their first page is a full-page picture with no text on it, as in a scanned book or an ebook exported to PDF. shelf has no PDF renderer, so a PDF whose first page is typeset text keeps the title stand-in. PDFs already in the library get their covers on the next scan, once.
+- PDF and XTC books get covers too. An XTC's cover is its first page, as on the reader's sleep screen. A PDF's is the picture filling its first page, as in scanned books and most ebook PDFs; a PDF that opens on typeset text, or on a landscape page, keeps the typeset stand-in. Books already in the library get theirs on the next scan.
+- The library shows a real cover at its own shape (a scanned page or an XTC page is not a 2:3 paperback), without the spine fold on page-shaped covers. Where the same file is indexed at two paths, both cards and rows show the path, since only one copy is likely pinned on the reader.
 
 ### Changed
-- Book lists no longer read cover images from the index, so `shelf ls`, search, the web UI and OPDS list books as fast as they did before covers were extracted by default. The TUI's detail panel loads the cover of the book under the cursor in the background.
+- A PDF's cover must also be free of visible text on its first page, so a slide or a brochure with its title over a background picture keeps the stand-in, while a scan with an invisible OCR layer still gets its cover. Rotated scans are turned upright, and PDFs with only an owner password (print or copy restrictions) get covers too. A crafted PDF can no longer make a scan use gigabytes of memory.
+- Book lists no longer load each cover image from the index; the TUI's detail panel loads the cover of the book under the cursor in the background, including after a resize. Editing or uploading a book no longer waits on filling in the covers of the rest of its folder.
+- The library's list view puts series, format (when not EPUB) and year on the author line, leaving progress and size as its only columns; on a phone a title may wrap to two lines. Cards and rows no longer stay lifted or tinted after a tap on a touch screen, and keyboard focus lifts a cover as hover does.
+
+### Fixed
+- Screen readers no longer hear a book's reading progress before its title in the library grid, and Safari announces the library as a list.
 
 ## [0.5.0] - 2026-12-07
 

@@ -1,9 +1,10 @@
 <script>
   import { onMount } from 'svelte';
-  import { Library as LibraryIcon, LibraryBig, BookOpenText, TabletSmartphone, Info, Search, X } from '@lucide/svelte';
+  import { Library as LibraryIcon, LibraryBig, BookOpenText, TabletSmartphone, Info, Search, X, ArrowLeft, LogOut, CircleUser } from '@lucide/svelte';
   import { route, navigate } from './lib/router.svelte.js';
   import { session, loadSession, toasts, dismiss } from './lib/session.svelte.js';
   import { readLibraryParams, writeLibraryParams } from './lib/query.js';
+  import { loadFrame, displayName } from './lib/frame.js';
   import Library from './routes/Library.svelte';
   import Book from './routes/Book.svelte';
   import Shelves from './routes/Shelves.svelte';
@@ -14,6 +15,28 @@
   import NotFound from './routes/NotFound.svelte';
 
   onMount(loadSession);
+
+  // Outpost's frame: the way home to the portal, and who is signed in. Null
+  // outside Outpost, where the bar shows neither.
+  /** @type {import('./lib/frame.js').Frame | null} */
+  let frame = $state(null);
+  onMount(async () => {
+    frame = await loadFrame();
+  });
+  const who = $derived(displayName(frame));
+
+  // On a phone the user's name and sign-out fold into one menu at the end of
+  // the bar. It closes on Escape, on a tap outside it and on navigation.
+  let menuOpen = $state(false);
+  let menu = $state();
+  let menuButton = $state();
+  $effect(() => {
+    void route.name;
+    menuOpen = false;
+  });
+  function onpointer(e) {
+    if (menuOpen && menu && !menu.contains(e.target)) menuOpen = false;
+  }
 
   const nav = [
     { href: '/', label: 'Library', icon: LibraryIcon, active: ['library', 'book'] },
@@ -58,6 +81,11 @@
 
   // "/" focuses search from anywhere, as in most tools of this kind.
   function onkey(e) {
+    if (e.key === 'Escape' && menuOpen) {
+      menuOpen = false;
+      menuButton?.focus();
+      return;
+    }
     if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
     const t = /** @type {HTMLElement} */ (e.target);
     if (t.closest?.('input, textarea, select, [contenteditable]')) return;
@@ -68,12 +96,17 @@
   }
 </script>
 
-<svelte:window onkeydown={onkey} />
+<svelte:window onkeydown={onkey} onpointerdown={onpointer} />
 
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="bar">
   <div class="bar-inner">
+    {#if frame}
+      <a class="home" href={frame.portal.url}>
+        <ArrowLeft size={16} aria-hidden="true" /><span class="home-name"><span class="visually-hidden">Back to </span>{frame.portal.name}</span>
+      </a>
+    {/if}
     <a class="mark" href="/" aria-label="shelf, the library">
       <svg viewBox="0 0 24 24" aria-hidden="true" width="20" height="20">
         <rect x="3" y="4" width="4" height="15" rx="1" fill="currentColor" />
@@ -104,6 +137,31 @@
     <a class="btn ghost icon" href="/about" aria-label="About this shelf" title="About" aria-current={route.name === 'about' ? 'page' : undefined}>
       <Info size={18} />
     </a>
+    {#if frame?.user}
+      <div class="account">
+        <span class="who" title={frame.user.username}>{who}</span>
+        {#if frame.signOut}
+          <form method="POST" action={frame.signOut}>
+            <button class="btn ghost small"><LogOut size={16} aria-hidden="true" /> Sign out</button>
+          </form>
+        {/if}
+      </div>
+      <div class="account-menu" bind:this={menu}>
+        <button bind:this={menuButton} class="btn ghost icon" aria-label="Account" aria-expanded={menuOpen} aria-controls="account-menu" onclick={() => (menuOpen = !menuOpen)}>
+          <CircleUser size={20} />
+        </button>
+        {#if menuOpen}
+          <div class="menu" id="account-menu">
+            <p class="menu-who"><span class="muted small">Signed in as</span> <strong>{who}</strong></p>
+            {#if frame.signOut}
+              <form method="POST" action={frame.signOut}>
+                <button class="btn ghost menu-item"><LogOut size={16} aria-hidden="true" /> Sign out</button>
+              </form>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 </header>
 
@@ -174,7 +232,7 @@
     background: color-mix(in srgb, var(--ground) 94%, transparent);
     backdrop-filter: saturate(1.8) blur(20px);
     -webkit-backdrop-filter: saturate(1.8) blur(20px);
-    box-shadow: 0 1px 0 var(--hairline);
+    box-shadow: 0 var(--rule-w) 0 var(--hairline);
     padding-top: env(safe-area-inset-top);
   }
 
@@ -201,8 +259,88 @@
     color: var(--ink);
     text-decoration: none;
     font-weight: 700;
-    font-size: 1.0625rem;
+    font-size: calc(var(--text-body) * 1.0625);
     letter-spacing: -0.03em;
+  }
+
+  /* The way home to the portal, ahead of shelf's own name (spec §18). */
+  .home {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-right: -0.75rem;
+    padding-right: 1rem;
+    border-right: var(--rule-w) solid var(--hairline);
+    color: var(--muted);
+    text-decoration: none;
+    font-size: var(--text-meta);
+    font-weight: 550;
+    white-space: nowrap;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  .home:hover {
+    color: var(--ink);
+  }
+
+  .account {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .who {
+    color: var(--muted);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 12rem;
+  }
+
+  .account-menu {
+    display: none;
+    position: relative;
+  }
+
+  /* A floating layer: the theme's raised surface in its layer edge, with
+     its shadow, so it stands off in a flat theme too. */
+  .menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + var(--space-1));
+    z-index: 30;
+    display: grid;
+    gap: var(--space-1);
+    min-width: 13rem;
+    max-width: calc(100vw - 2rem);
+    padding: var(--space-2);
+    border: var(--layer-edge-w) solid var(--layer-edge);
+    border-radius: var(--radius);
+    background: var(--layer);
+    box-shadow: var(--float);
+    animation: menu-in var(--dur) var(--ease-out);
+  }
+
+  @keyframes menu-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+
+  .menu-who {
+    display: grid;
+    padding: var(--space-1) var(--space-2) var(--space-2);
+    border-bottom: var(--rule-w) solid var(--hairline);
+    overflow-wrap: anywhere;
+  }
+
+  .menu-item {
+    width: 100%;
+    justify-content: flex-start;
+    min-height: max(var(--control-h), 2.75rem);
   }
 
   .top-nav {
@@ -218,8 +356,8 @@
     font-weight: 550;
     font-size: var(--text-meta);
     transition:
-      color 0.15s,
-      background 0.15s;
+      color var(--dur-fast) var(--ease-out),
+      background var(--dur-fast) var(--ease-out);
   }
 
   .top-nav a:hover {
@@ -236,21 +374,21 @@
     align-items: center;
     gap: 0.4rem;
     width: 15rem;
-    height: 2rem;
+    height: var(--control-h-tight);
     padding: 0 0.35rem 0 0.7rem;
     border-radius: var(--radius-pill);
     background: var(--tile);
     color: var(--muted);
     transition:
-      width 0.3s var(--ease-out),
-      background 0.15s;
+      width var(--dur-enter) var(--ease-out),
+      background var(--dur-fast) var(--ease-out);
   }
 
   .find label:focus-within {
     width: 19rem;
     background: var(--ground);
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
+    outline: var(--focus-w) solid var(--focus);
+    outline-offset: var(--focus-off-inset);
   }
 
   .find input {
@@ -274,7 +412,7 @@
   }
 
   .find kbd {
-    font-size: 0.6875rem;
+    font-size: var(--text-tiny);
     color: var(--muted);
     background: var(--ground);
     min-width: 1.25rem;
@@ -300,7 +438,7 @@
   main {
     max-width: var(--page);
     margin: 0 auto;
-    padding: 2.5rem max(1.5rem, env(safe-area-inset-right)) 5rem max(1.5rem, env(safe-area-inset-left));
+    padding: var(--space-7) max(var(--space-5), env(safe-area-inset-right)) calc(var(--space) * 10) max(var(--space-5), env(safe-area-inset-left));
     outline: none;
   }
 
@@ -318,8 +456,37 @@
 
   @media (max-width: 720px) {
     .top-nav,
-    .find {
+    .find,
+    .account {
       display: none;
+    }
+
+    .account-menu {
+      display: block;
+    }
+
+    /* The way home stays in view at the start, as an arrow whose name is
+       for a screen reader, with a full-size tap target. */
+    .home {
+      min-height: max(var(--control-h), 2.75rem);
+      min-width: max(var(--control-h), 2.75rem);
+      justify-content: center;
+      margin: 0 -0.5rem 0 -0.5rem;
+      padding: 0 0.75rem 0 0.5rem;
+      font-size: var(--text-body);
+    }
+
+    .home-name {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    .bar-inner {
+      gap: 1.25rem;
     }
 
     .bar-inner,
@@ -329,7 +496,7 @@
     }
 
     main {
-      padding-top: 1.5rem;
+      padding-top: var(--space-5);
       padding-bottom: calc(var(--tabs) + 2.5rem + env(safe-area-inset-bottom));
     }
 
@@ -344,7 +511,7 @@
       /* Opaque: covers scroll beneath the labels, and a translucent bar let
          their type show through the words "Library" and "Reading". */
       background: var(--ground);
-      box-shadow: 0 -1px 0 var(--hairline);
+      box-shadow: 0 calc(-1 * var(--rule-w)) 0 var(--hairline);
       padding-bottom: env(safe-area-inset-bottom);
     }
 
@@ -356,8 +523,14 @@
       gap: 0.15rem;
       color: var(--muted);
       text-decoration: none;
-      font-size: 0.6875rem;
+      font-size: var(--text-tiny);
       font-weight: 550;
+    }
+
+    /* Tab icons sit over their labels, at twice the label's size. */
+    :global(:root[data-outpost-theme]) .tabs a :global(svg.lucide) {
+      width: calc(var(--icon-size) * 2);
+      height: calc(var(--icon-size) * 2);
     }
 
     .tabs a[aria-current='page'] {
@@ -394,7 +567,7 @@
     padding: 0.6rem 0.6rem 0.6rem 1rem;
     box-shadow: var(--float);
     font-size: var(--text-meta);
-    animation: toast-in 0.3s var(--ease-out);
+    animation: toast-in var(--dur-enter) var(--ease-out);
   }
 
   @keyframes toast-in {

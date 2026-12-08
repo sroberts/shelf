@@ -13,8 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
-	"github.com/sroberts/shelf/internal/pdfcover/pdftest"
+	"github.com/sroberts/shelf/internal/cover/pdftest"
 )
 
 // writeCoveredEPUB creates a minimal EPUB 3 whose manifest declares a PNG
@@ -136,7 +137,10 @@ func TestDefaultScanExtractsCover(t *testing.T) {
 }
 
 // The bug from issue #55: a metadata edit rewrites the file and rescans it.
-// A rescan that skipped covers used to write NULL over the stored one.
+// A rescan that skipped covers used to write NULL over the stored one. A
+// deep rescan re-reads every file, so this takes the full index path with
+// the same bytes, which must keep the cover. (A file whose bytes changed
+// forgets it instead: TestRescanWithoutCoversOfAChangedFileForgetsTheCover.)
 func TestRescanWithoutCoversKeepsCover(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "a.epub")
@@ -146,22 +150,12 @@ func TestRescanWithoutCoversKeepsCover(t *testing.T) {
 	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
 		t.Fatal(err)
 	}
-
-	// Change the file so the rescan cannot take the unchanged fast path.
-	writeCoveredEPUB(t, path, "Covered, Revised")
-	res, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true})
+	res, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true, Deep: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Updated != 1 {
-		t.Fatalf("expected the changed file to be re-indexed, got %+v", res)
-	}
-	b, err := db.ByPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.Title != "Covered, Revised" {
-		t.Errorf("title = %q, the rescan did not re-read metadata", b.Title)
+	if res.Unchanged != 0 {
+		t.Fatalf("expected the deep scan to re-index the file, got %+v", res)
 	}
 	if len(coverOfPath(t, db, path)) == 0 {
 		t.Error("a rescan without covers erased the stored cover")
@@ -216,8 +210,8 @@ func TestScanBackfillsCoversOnce(t *testing.T) {
 	if res.Unchanged != 2 || res.Updated != 0 {
 		t.Errorf("the backfill must not re-index unchanged books: %+v", res)
 	}
-	if res.CoversFilled != 1 {
-		t.Errorf("CoversFilled = %d, want 1", res.CoversFilled)
+	if res.Covers != 1 {
+		t.Errorf("Covers = %d, want 1", res.Covers)
 	}
 	if len(coverOfPath(t, db, covered)) == 0 {
 		t.Error("the backfill did not store the cover")
@@ -230,8 +224,8 @@ func TestScanBackfillsCoversOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.CoversFilled != 0 {
-		t.Errorf("a second scan filled %d covers again", res.CoversFilled)
+	if res.Covers != 0 {
+		t.Errorf("a second scan filled %d covers again", res.Covers)
 	}
 }
 
@@ -374,7 +368,7 @@ func TestScanBackfillsPDFCovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.CoversFilled != 1 || res.Updated != 0 {
+	if res.Covers != 1 || res.Updated != 0 {
 		t.Errorf("want one cover filled without re-indexing, got %+v", res)
 	}
 	if len(coverOfPath(t, db, path)) == 0 {
@@ -386,7 +380,7 @@ func TestScanBackfillsPDFCovers(t *testing.T) {
 // them on every scan looking for one.
 func TestBackfillSkipsFormatsWithoutCovers(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"a.txt", "b.xtc"} {
+	for _, name := range []string{"a.txt", "b.txt"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -397,7 +391,7 @@ func TestBackfillSkipsFormatsWithoutCovers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.CoversFilled != 0 || len(res.Errors) != 0 {
+		if res.Covers != 0 || len(res.Errors) != 0 {
 			t.Errorf("scan %d: %+v", i, res)
 		}
 	}
@@ -448,7 +442,7 @@ func TestNoBackfillLeavesUnchangedBooksForAFullScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.CoversFilled != 0 || !coverUnknown(t, db, old) {
+	if res.Covers != 0 || !coverUnknown(t, db, old) {
 		t.Errorf("a NoBackfill rescan backfilled an unchanged book: %+v", res)
 	}
 	if len(coverOfPath(t, db, added)) == 0 {
@@ -459,7 +453,47 @@ func TestNoBackfillLeavesUnchangedBooksForAFullScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.CoversFilled != 1 || len(coverOfPath(t, db, old)) == 0 {
+	if res.Covers != 1 || len(coverOfPath(t, db, old)) == 0 {
 		t.Errorf("the full scan after it did not backfill: %+v", res)
+	}
+}
+
+// A rescan without covers keeps a stored cover only while the file's bytes
+// are the same. One whose content changed may have a new cover; keeping the
+// old one would also mark it checked, so it would never be looked at again.
+func TestRescanWithoutCoversOfAChangedFileForgetsTheCover(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "a.epub")
+	writeCoveredEPUB(t, p, "A")
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	writeCoveredEPUB(t, p, "A changed")
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(p, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(coverOfPath(t, db, p)) != 0 {
+		t.Error("the file changed, but the index kept the old file's cover")
+	}
+	if !coverUnknown(t, db, p) {
+		t.Fatal("a changed file not looked at for a cover is recorded as checked")
+	}
+
+	// Unchanged since, so this is the backfill path, not a re-index.
+	res, err := db.Scan(context.Background(), root, ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Covers != 1 {
+		t.Errorf("covers = %d, want the next scan with covers to look again", res.Covers)
+	}
+	if len(coverOfPath(t, db, p)) == 0 {
+		t.Error("the next scan with covers stored no cover")
 	}
 }

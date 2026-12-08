@@ -1,4 +1,4 @@
-package pdfcover
+package cover
 
 // visibleTextOps counts the text-showing operators in a content stream that
 // draw visible glyphs. See scanContent.

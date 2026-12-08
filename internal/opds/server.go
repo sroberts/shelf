@@ -362,7 +362,7 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	img, typ, err := s.catalog.db.Cover(book.ID)
+	img, _, err := s.catalog.db.Cover(book.ID)
 	if err != nil && !errors.Is(err, library.ErrNotFound) {
 		s.fail(w, r, err)
 		return
@@ -376,7 +376,9 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	// Covers are extracted at scan time and stored in the index already
 	// downscaled, so cover and thumbnail are the same bytes. Splitting them
 	// would mean a second decode per request to save a few kilobytes on a LAN.
-	w.Header().Set("Content-Type", typ)
+	// Named from the bytes, and only ever JPEG or PNG: see coverType.
+	w.Header().Set("Content-Type", coverType(img))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeContent(w, r, "", time.Unix(book.MTimeUnix, 0), bytes.NewReader(img))
 }
@@ -449,4 +451,17 @@ func contentDisposition(b *library.Book) string {
 	}
 	name = library.SanitizeComponent(name) + extFor(b.Format)
 	return `attachment; filename*=UTF-8''` + url.PathEscape(name)
+}
+
+// coverType is the media type of a stored cover thumbnail: JPEG, or PNG in an
+// index written before thumbnails were JPEG. Only those two are ever named.
+// The thumbnails are shelf's own encodings, but the catalog answers anyone
+// under Funnel, and a sniffer that can also say text/html must never be what
+// labels bytes served from it.
+func coverType(cover []byte) string {
+	switch t := http.DetectContentType(cover); t {
+	case "image/jpeg", "image/png":
+		return t
+	}
+	return "application/octet-stream"
 }

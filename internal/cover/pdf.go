@@ -1,4 +1,4 @@
-// Package pdfcover finds a cover for a PDF without rendering one.
+// A PDF's cover, found without rendering one.
 //
 // shelf has no PDF rasterizer, and adding one is a dependency it does not
 // want. Most PDFs that look like books do not need one: a scanned book is a
@@ -9,10 +9,12 @@
 // than a thumbnail of a logo or a figure.
 //
 // pdfcpu is already compiled in through decant, so this costs no new module.
-package pdfcover
+
+package cover
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -21,11 +23,11 @@ import (
 	"io"
 	"math"
 	"os"
+	"time"
 
-	// hhrutter/tiff rather than x/image/tiff: pdfcpu renders some CMYK
-	// images to TIFF and the upstream decoder rejects that colour model.
-	_ "github.com/hhrutter/tiff"
-	"github.com/pdfcpu/pdfcpu/pkg/api"
+	// pdfcpu renders CCITT and CMYK images to TIFF.
+	_ "golang.org/x/image/tiff"
+
 	"github.com/pdfcpu/pdfcpu/pkg/filter"
 	pdfcpu "github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
@@ -33,10 +35,6 @@ import (
 
 	"github.com/sroberts/shelf/internal/epub"
 )
-
-// ErrNoCover means the PDF has no image on page 1 that could be its cover.
-// It is the normal answer for a typeset document, not a failure.
-var ErrNoCover = errors.New("pdf has no cover image")
 
 const (
 	// aspectTolerance is how far an image's shape may stray from the page's
@@ -62,6 +60,10 @@ const (
 	// maxLookupBytes caps an indexed colour space's lookup table, which
 	// holds at most 256 entries of a few bytes each.
 	maxLookupBytes = 64 << 10
+
+	// readTimeout bounds parsing the document. Cover extraction runs inside
+	// an upload request, and one crafted file must not hold it for long.
+	readTimeout = 30 * time.Second
 )
 
 // errBudget is returned when a PDF's content asks for more than the budget.
@@ -93,9 +95,11 @@ func init() {
 	model.ConfigPath = "disable"
 }
 
-// Thumbnail returns the cover of the PDF at path as a JPEG thumbnail of the
-// given width, or ErrNoCover when page 1 carries no page-shaped image.
-func Thumbnail(path string, width int) ([]byte, error) {
+// PDFThumbnail returns the cover of the PDF at path as a JPEG thumbnail of
+// the given width, or ErrNoCover when page 1 carries no page-shaped image.
+// It scales before turning a rotated page, which PDF cannot: turning goes
+// pixel by pixel, and a scan can be tens of megapixels.
+func PDFThumbnail(path string, width int) ([]byte, error) {
 	img, rotate, err := coverImage(path)
 	if err != nil {
 		return nil, err
@@ -117,9 +121,10 @@ func Thumbnail(path string, width int) ([]byte, error) {
 	return epub.ThumbnailJPEG(img, width)
 }
 
-// Image returns the decoded cover image of the PDF at path, turned the way
-// a reader shows the page.
-func Image(path string) (image.Image, error) {
+// PDF returns the decoded cover image of the PDF at path, turned the way a
+// reader shows the page. PDFThumbnail is cheaper when a thumbnail is all
+// that is wanted.
+func PDF(path string) (image.Image, error) {
 	img, rotate, err := coverImage(path)
 	if err != nil {
 		return nil, err
@@ -161,7 +166,11 @@ func coverImage(path string) (img image.Image, rotate int, err error) {
 	conf.Limits.MaxImagePixels = epub.MaxImagePixels
 	conf.Limits.MaxObjectCount = 1_000_000
 	conf.Limits.MaxXRefEntries = 1_000_000
-	ctx, err := api.ReadContext(f, conf)
+	// Read, not ReadValidateAndOptimize: validating and optimizing walks the
+	// whole document, which took seconds on an ordinary PDF.
+	rc, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	ctx, err := pdfcpu.ReadWithContext(rc, f, conf)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %v", ErrNoCover, err)
 	}
@@ -180,6 +189,17 @@ func coverImage(path string) (img image.Image, rotate int, err error) {
 	pageW, pageH, rotate, ok := pageSize(attrs)
 	if !ok {
 		return nil, 0, fmt.Errorf("%w: page 1 has no size", ErrNoCover)
+	}
+	// The page must stand portrait as a reader shows it. A slide deck's
+	// first slide is often a full-page picture, but a landscape thumbnail
+	// in a book's portrait frame is cropped to a sliver of its middle,
+	// which reads worse than the stand-in.
+	shownW, shownH := pageW, pageH
+	if rotate == 90 || rotate == 270 {
+		shownW, shownH = pageH, pageW
+	}
+	if shownH < shownW {
+		return nil, 0, fmt.Errorf("%w: page 1 is landscape", ErrNoCover)
 	}
 
 	// A page that sets visible text is a typeset page, or text laid over a
@@ -381,16 +401,28 @@ func pageContent(xt *model.XRefTable, page types.Dict, spend *budget) ([]byte, e
 // a copy decides: one that would overrun means no cover.
 func boundImage(xt *model.XRefTable, sd *types.StreamDict) error {
 	w, h := dimension(xt, sd.Dict, "Width"), dimension(xt, sd.Dict, "Height")
-	// Room for 16 bits a sample and four samples a pixel, plus slack.
-	limit := min(int64(4*epub.MaxImagePixels), int64(w)*int64(h)*8+1<<20)
+	// Components default to the most a common colour space has; CCITT and
+	// some damaged images name none.
+	comp := 4
+	if n, err := pdfcpu.ColorSpaceComponents(xt, sd); err == nil && n > 0 {
+		comp = n
+	}
+	bpc := 8
+	if v := dimension(xt, sd.Dict, "BitsPerComponent"); v != 0 {
+		bpc = v
+	}
+	if bpc < 1 || bpc > 16 || comp > 32 {
+		return fmt.Errorf("%dx%d image has %d components of %d bits", w, h, comp, bpc)
+	}
+	// w*h is at most epub.MaxImagePixels here, so this cannot overflow.
+	need := (int64(w)*int64(comp)*int64(bpc) + 7) / 8 * int64(h)
+	// Headroom for filters whose output is not exactly the pixels, such as a
+	// JPEG at maximum quality passed through undecoded.
+	limit := min(need+need/4+1<<20, int64(4*epub.MaxImagePixels))
 
 	if n := len(sd.FilterPipeline); n > 0 && sd.FilterPipeline[n-1].Name == filter.DCT {
 		// pdfcpu decodes a CMYK JPEG and passes any other through. Tell the
 		// decoder which this is, as pdfcpu does, so the result is the same.
-		comp, err := pdfcpu.ColorSpaceComponents(xt, sd)
-		if err != nil {
-			return err
-		}
 		sd.CSComponents = comp
 	}
 	if err := sd.DecodeWithLimit(limit); err != nil {

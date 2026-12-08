@@ -59,3 +59,11 @@ func TestCoverIsServedWithItsStoredType(t *testing.T) {
 		t.Errorf("coverless book: %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestCoverTypeNamesOnlyImages(t *testing.T) {
+	for _, b := range [][]byte{[]byte("<html><script>alert(1)</script>"), []byte("GIF89a"), {}} {
+		if got := coverType(b); got != "application/octet-stream" {
+			t.Errorf("coverType(%q) = %q", b, got)
+		}
+	}
+}

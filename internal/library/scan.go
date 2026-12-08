@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sroberts/shelf/internal/cover"
 	"github.com/sroberts/shelf/internal/epub"
 	"github.com/sroberts/shelf/internal/kosync"
-	"github.com/sroberts/shelf/internal/pdfcover"
 )
 
 // ScanOptions controls a library scan.
@@ -70,10 +70,10 @@ type ScanResult struct {
 	Unchanged int
 	Removed   int
 	Skipped   int
-	// CoversFilled counts unchanged books whose cover had never been looked
+	// Covers counts unchanged books whose cover had never been looked
 	// for, typically because an older shelf indexed them without covers.
-	CoversFilled int
-	Errors       []ScanError
+	Covers int
+	Errors []ScanError
 }
 
 // ScanError records a file that could not be indexed. One bad book must not
@@ -175,7 +175,7 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 					return nil
 				}
 				if filled {
-					res.CoversFilled++
+					res.Covers++
 				}
 			}
 			res.Unchanged++
@@ -298,10 +298,10 @@ func indexFile(osPath, canonical string, size, mtime int64, format Format, cover
 				b.Cover = []byte{}
 			}
 		}
-	case FormatPDF:
+	case FormatPDF, FormatXTC:
 		b.Title = titleFromFilename(osPath)
 		if covers {
-			b.Cover = pdfCoverOf(osPath)
+			b.Cover = pageCoverOf(osPath, format)
 		}
 	default:
 		b.Title = titleFromFilename(osPath)
@@ -359,17 +359,30 @@ func coverOf(f *epub.File) []byte {
 	return []byte{}
 }
 
-// hasCovers reports whether shelf can find a cover in a format. TXT has
-// none, and XTC is opaque by design (spec 14.4).
-func hasCovers(f Format) bool { return f == FormatEPUB || f == FormatPDF }
+// hasCovers reports whether shelf can find a cover in a format. TXT cannot,
+// and keeps its typeset stand-in.
+func hasCovers(f Format) bool { return f == FormatEPUB || f == FormatPDF || f == FormatXTC }
 
-// pdfCoverOf returns a PDF's cover thumbnail, or an empty non-nil slice when
-// page 1 carries no picture of the page: see coverOf for why empty matters.
-func pdfCoverOf(osPath string) []byte {
-	if thumb, err := pdfcover.Thumbnail(osPath, epub.DefaultThumbnailWidth); err == nil && len(thumb) > 0 {
-		return thumb
+// pageCoverOf returns the thumbnail of a PDF's or an XTC's first-page cover,
+// or an empty non-nil slice when there is none: see coverOf for why empty
+// matters.
+func pageCoverOf(osPath string, format Format) []byte {
+	var thumb []byte
+	var err error
+	switch format {
+	case FormatPDF:
+		thumb, err = cover.PDFThumbnail(osPath, epub.DefaultThumbnailWidth)
+	case FormatXTC:
+		img, xerr := cover.XTC(osPath)
+		if xerr != nil {
+			return []byte{}
+		}
+		thumb, err = epub.ThumbnailJPEG(img, epub.DefaultThumbnailWidth)
 	}
-	return []byte{}
+	if err != nil || len(thumb) == 0 {
+		return []byte{}
+	}
+	return thumb
 }
 
 // fillCover extracts the cover of an indexed book whose file has not changed
@@ -377,20 +390,20 @@ func pdfCoverOf(osPath string) []byte {
 // was found. A file that will not open is recorded as having no cover rather
 // than failing: the full index pass already accepted it as a book.
 func (db *DB) fillCover(osPath, canonical string, format Format) (bool, error) {
-	cover := []byte{}
+	thumb := []byte{}
 	switch format {
 	case FormatEPUB:
 		if f, err := epub.Open(osPath); err == nil {
-			cover = coverOf(f)
+			thumb = coverOf(f)
 			f.Close()
 		}
-	case FormatPDF:
-		cover = pdfCoverOf(osPath)
+	case FormatPDF, FormatXTC:
+		thumb = pageCoverOf(osPath, format)
 	}
-	if err := db.setCover(canonical, cover); err != nil {
+	if err := db.setCover(canonical, thumb); err != nil {
 		return false, err
 	}
-	return len(cover) > 0, nil
+	return len(thumb) > 0, nil
 }
 
 // titleFromFilename derives a display title for books with no usable metadata.

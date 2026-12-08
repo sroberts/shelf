@@ -49,9 +49,13 @@ back the other way; the device is a dumb, path-stable target.
 - `internal/library` — SQLite index, scan, search, shelves, import, naming templates.
 - `internal/device` — HTTP client, discovery, WebSocket upload, firmware gating.
 - `internal/convert` — PDF to EPUB, compiled in, cached and quality-assessed.
-- `internal/pdfcover` — a PDF's cover, when page 1 is a page-shaped picture with no visible text
-  on it. No rasterizer: it uses pdfcpu, already compiled in through decant. `pdftest` writes the
-  one-page PDFs its tests use.
+- `internal/cover` — covers for formats that do not declare one: an XTC's first page (layout read off
+  the firmware's `lib/Xtc`, read-only), and the picture filling a PDF's first page. Nothing renders a
+  PDF page, so a PDF opening on typeset text, or on any visible text, keeps the stand-in;
+  only what page 1 draws with `Do` counts, and its content decodes within one shared budget.
+  `pdftest` writes the one-page PDFs its tests use. It uses pdfcpu directly (already
+  compiled in through decant): read only the first page, never `ReadValidateAndOptimize`, which
+  walks the whole document; recover pdfcpu's panics; keep `model.ConfigPath = "disable"`.
 - `internal/kosync` — KOReader progress sync: document ids, store, and an embedded server.
 - `internal/opds` — the library published as an OPDS 1.2 catalog, served by `shelf serve`.
 - `internal/sync` — manifest, planner, executor.
@@ -325,7 +329,12 @@ keeps its shutdown at 8s, inside the 10s before SIGKILL.
   `/.outpost/theme.css` ahead of shelf's CSS, and `tokens.css` reads every `--op-*` role with the
   Showroom as its fallback. Light and dark go through `light-dark()`, never a `prefers-color-scheme`
   block, so a theme fixed to dark on a light device stays dark. The primary button is `--primary`
-  (ink), not `--accent`, which only marks things.
+  (ink), not `--accent`, which only marks things. Sizes, spacing, borders, focus, motion and
+  icons read their `--op-*` tokens the same way; `web/test/outpost-theme.test.js` fails on a
+  `--op-*` read with no fallback, a fixed transition time or a fixed focus ring. Icon sizes differ
+  only under a theme (Lucide sets px attributes), so `theme.js` marks `<html data-outpost-theme>`
+  before mount. The top bar's portal link and sign-out come from `/.outpost/frame.json`
+  (`lib/frame.js`), fetched only when the theme is linked, so standalone shelf asks for nothing.
 - **Stores open before the port binds.** They open and migrate first, so a refused connection
   during startup grace is the only "not ready" signal needed. `--scan` runs after binding, in the
   background, because the index is a cache and serving it partly filled is correct.

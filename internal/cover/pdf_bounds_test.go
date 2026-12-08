@@ -1,4 +1,4 @@
-package pdfcover
+package cover
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sroberts/shelf/internal/pdfcover/pdftest"
+	"github.com/sroberts/shelf/internal/cover/pdftest"
 )
 
 // Running out of memory is the one failure a scan cannot recover from: the
@@ -59,7 +59,7 @@ func hostile(t *testing.T, objs []pdftest.Object) {
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, err := Thumbnail(path, 0)
+	_, err := PDFThumbnail(path, 0)
 	runtime.ReadMemStats(&after)
 	if !errors.Is(err, ErrNoCover) {
 		t.Errorf("err = %v, want ErrNoCover", err)
@@ -156,7 +156,7 @@ func TestHonestFlateImageIsStillACover(t *testing.T) {
 	if err := os.WriteFile(path, pdftest.Assemble(objs), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Thumbnail(path, 0); err != nil {
+	if _, err := PDFThumbnail(path, 0); err != nil {
 		t.Errorf("an honest flate image got no cover: %v", err)
 	}
 }

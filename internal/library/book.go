@@ -155,7 +155,13 @@ ON CONFLICT(path) DO UPDATE SET
   identifiers=excluded.identifiers,
   -- A scan that skipped covers binds NULL, and must not erase a cover found
   -- earlier: a metadata edit rescans the book, and used to strip its cover.
-  cover_blob=COALESCE(excluded.cover_blob, books.cover_blob),
+  -- But only while the bytes are the same. A file whose content changed may
+  -- have a new cover, and keeping the old one would also mark it checked, so
+  -- no later scan would look again; it goes back to NULL for the next scan
+  -- with covers to fill. (SQLite evaluates every SET against the row as it
+  -- was, so books.sha256 is the old hash.)
+  cover_blob=CASE WHEN excluded.cover_blob IS NOT NULL THEN excluded.cover_blob
+                  WHEN excluded.sha256 = books.sha256 THEN books.cover_blob END,
   meta_json=excluded.meta_json, tags_flat=excluded.tags_flat
 RETURNING id`
 

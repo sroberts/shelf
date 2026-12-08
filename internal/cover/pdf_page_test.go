@@ -1,4 +1,4 @@
-package pdfcover
+package cover
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 
-	"github.com/sroberts/shelf/internal/pdfcover/pdftest"
+	"github.com/sroberts/shelf/internal/cover/pdftest"
 )
 
 func write(t *testing.T, p pdftest.Page) string {
@@ -26,7 +26,7 @@ func write(t *testing.T, p pdftest.Page) string {
 
 func TestFullPageImageIsTheCover(t *testing.T) {
 	path := write(t, pdftest.Page{Width: 432, Height: 648, ImageWidth: 600, ImageHeight: 900})
-	thumb, err := Thumbnail(path, 256)
+	thumb, err := PDFThumbnail(path, 256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestFullPageImageIsTheCover(t *testing.T) {
 func TestScanWithOCRLayerIsACover(t *testing.T) {
 	path := write(t, pdftest.Page{Width: 432, Height: 648, ImageWidth: 600, ImageHeight: 900,
 		Text: "Moby Dick", TextMode: 3})
-	if _, err := Thumbnail(path, 0); err != nil {
+	if _, err := PDFThumbnail(path, 0); err != nil {
 		t.Errorf("an OCR'd scan got no cover: %v", err)
 	}
 }
@@ -63,7 +63,7 @@ func TestNoCover(t *testing.T) {
 		"page-shaped icon":    {Width: 612, Height: 792, ImageWidth: 51, ImageHeight: 66},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Thumbnail(write(t, p), 0); !errors.Is(err, ErrNoCover) {
+			if _, err := PDFThumbnail(write(t, p), 0); !errors.Is(err, ErrNoCover) {
 				t.Errorf("err = %v, want ErrNoCover", err)
 			}
 		})
@@ -86,7 +86,7 @@ func TestMalformedIsNoCover(t *testing.T) {
 			if err := os.WriteFile(path, body, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Thumbnail(path, 0); err == nil {
+			if _, err := PDFThumbnail(path, 0); err == nil {
 				t.Error("a malformed PDF produced a cover")
 			}
 		})
@@ -123,13 +123,13 @@ func TestVisibleTextOps(t *testing.T) {
 func TestOnlyWhatPageOneDrawsCounts(t *testing.T) {
 	undrawn := write(t, pdftest.Page{Width: 432, Height: 648, InheritResources: true,
 		ImageWidth: 800, ImageHeight: 300, UndrawnWidth: 600, UndrawnHeight: 900})
-	if _, err := Thumbnail(undrawn, 0); !errors.Is(err, ErrNoCover) {
+	if _, err := PDFThumbnail(undrawn, 0); !errors.Is(err, ErrNoCover) {
 		t.Errorf("a page-shaped picture the page never draws became the cover: err = %v", err)
 	}
 
 	inherited := write(t, pdftest.Page{Width: 432, Height: 648, InheritResources: true,
 		ImageWidth: 600, ImageHeight: 900})
-	if _, err := Thumbnail(inherited, 0); err != nil {
+	if _, err := PDFThumbnail(inherited, 0); err != nil {
 		t.Errorf("a full-page picture drawn from inherited resources got no cover: %v", err)
 	}
 }
@@ -138,7 +138,7 @@ func TestOnlyWhatPageOneDrawsCounts(t *testing.T) {
 // across a landscape box. It is a cover, and its thumbnail stands upright.
 func TestRotatedScanIsTurnedUpright(t *testing.T) {
 	path := write(t, pdftest.Page{Width: 792, Height: 612, Rotate: 90, ImageWidth: 1100, ImageHeight: 850})
-	thumb, err := Thumbnail(path, 256)
+	thumb, err := PDFThumbnail(path, 256)
 	if err != nil {
 		t.Fatalf("a rotated scan got no cover: %v", err)
 	}
@@ -176,7 +176,7 @@ func near(c color.Color, want color.RGBA) bool {
 func TestJPEGHeaderLargerThanItsDictionaryIsRefused(t *testing.T) {
 	path := write(t, pdftest.Page{Width: 432, Height: 648, ImageWidth: 600, ImageHeight: 900,
 		HeaderWidth: 40000, HeaderHeight: 60000})
-	if _, err := Thumbnail(path, 0); !errors.Is(err, ErrNoCover) {
+	if _, err := PDFThumbnail(path, 0); !errors.Is(err, ErrNoCover) {
 		t.Errorf("err = %v, want ErrNoCover", err)
 	}
 }
@@ -201,10 +201,10 @@ func TestEncryptedPDFs(t *testing.T) {
 		}
 		return path
 	}
-	if _, err := Thumbnail(encrypt(""), 0); err != nil {
+	if _, err := PDFThumbnail(encrypt(""), 0); err != nil {
 		t.Errorf("an owner-password PDF got no cover: %v", err)
 	}
-	if _, err := Thumbnail(encrypt("user-secret"), 0); !errors.Is(err, ErrNoCover) {
+	if _, err := PDFThumbnail(encrypt("user-secret"), 0); !errors.Is(err, ErrNoCover) {
 		t.Errorf("a PDF needing a password: err = %v, want ErrNoCover", err)
 	}
 }

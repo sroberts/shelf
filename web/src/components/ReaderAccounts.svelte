@@ -235,10 +235,10 @@
   .fresh {
     display: grid;
     gap: 0.75rem;
-    padding: 1.5rem;
+    padding: var(--space-5);
     border-radius: var(--radius-tile);
     background: var(--tile);
-    animation: rise 0.3s var(--ease-out);
+    animation: rise var(--dur-enter) var(--ease-out);
   }
 
   .fresh-head {
@@ -270,7 +270,7 @@
 
   dd code {
     overflow-wrap: anywhere;
-    font-size: 0.9375rem;
+    font-size: calc(var(--text-body) * 0.9375);
     padding: 0.3rem 0.55rem;
     background: var(--ground);
   }

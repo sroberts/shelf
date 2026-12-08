@@ -372,6 +372,7 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	// would mean a second decode per request to save a few kilobytes on a LAN.
 	// Sniffed, because an index may hold PNGs from before covers were JPEG.
 	w.Header().Set("Content-Type", coverType(book.Cover))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeContent(w, r, "", time.Unix(book.MTimeUnix, 0),
 		bytes.NewReader(book.Cover))
@@ -448,7 +449,14 @@ func contentDisposition(b *library.Book) string {
 }
 
 // coverType is the media type of a stored cover thumbnail: JPEG, or PNG in an
-// index written before thumbnails were JPEG.
+// index written before thumbnails were JPEG. Only those two are ever named.
+// The thumbnails are shelf's own encodings, but the catalog answers anyone
+// under Funnel, and a sniffer that can also say text/html must never be what
+// labels bytes served from it.
 func coverType(cover []byte) string {
-	return http.DetectContentType(cover)
+	switch t := http.DetectContentType(cover); t {
+	case "image/jpeg", "image/png":
+		return t
+	}
+	return "application/octet-stream"
 }

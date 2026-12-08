@@ -48,3 +48,11 @@ func TestCoverIsServedAsTheTypeItIs(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverTypeNamesOnlyImages(t *testing.T) {
+	for _, b := range [][]byte{[]byte("<html><script>alert(1)</script>"), []byte("GIF89a"), {}} {
+		if got := coverType(b); got != "application/octet-stream" {
+			t.Errorf("coverType(%q) = %q", b, got)
+		}
+	}
+}

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07
+
+### Changed
+- Book covers are extracted whenever a book is indexed: by `shelf scan`, `shelf serve --scan`, uploads, mail import, `shelf import`, the TUI and a metadata edit. Most books used to show the typeset title stand-in because only `shelf scan --covers` extracted them. A library indexed before this gets its covers on its next scan, once; `shelf serve --scan` does it in the background at startup. `shelf scan --no-covers` skips them for a faster first scan, and `--covers` is still accepted.
+- Cover thumbnails in the index are JPEG rather than PNG, about a sixth of the size, so covers for a whole library stay small. Covers stored as PNG by an earlier `shelf scan --covers` are still served, with their own type.
+
+### Fixed
+- Editing a book's metadata, or any rescan that skipped covers, no longer erases a cover already in the index.
+
 ## [0.4.1] - 2026-12-07
 
 ### Fixed

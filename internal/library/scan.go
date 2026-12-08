@@ -22,9 +22,12 @@ type ScanOptions struct {
 	// (size, mtime) fast path. Use after an external tool has edited books.
 	Deep bool
 
-	// Covers extracts cover thumbnails. Scanning without covers is
-	// substantially faster on a large library.
-	Covers bool
+	// NoCovers skips cover extraction, which makes a first scan of a large
+	// library substantially faster. Covers are extracted by default because
+	// every caller but a full-library scan touches only a few files, and a
+	// scan that skips them would leave the web UI, OPDS and TUI showing
+	// typeset stand-ins.
+	NoCovers bool
 
 	// Progress, when set, is called as each file is processed.
 	Progress func(ScanProgress)
@@ -56,7 +59,10 @@ type ScanResult struct {
 	Unchanged int
 	Removed   int
 	Skipped   int
-	Errors    []ScanError
+	// Covers counts unchanged books whose cover was filled in because they
+	// were indexed before shelf extracted covers by default.
+	Covers int
+	Errors []ScanError
 }
 
 // ScanError records a file that could not be indexed. One bad book must not
@@ -145,6 +151,17 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 		prev, existing := known[canonical]
 		if existing && !opts.Deep &&
 			prev.Size == info.Size() && prev.MTimeUnix == info.ModTime().Unix() {
+			// A book indexed without covers has never been looked at for
+			// one. Look once; the result, even "none", is stored, so this
+			// costs nothing on the next scan.
+			if !opts.NoCovers && !prev.CoverChecked && format == FormatEPUB {
+				if filled, err := db.fillCover(prev.ID, path); err != nil {
+					res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
+					report(path, ActionFailed, err)
+				} else if filled {
+					res.Covers++
+				}
+			}
 			res.Unchanged++
 			report(path, ActionUnchanged, nil)
 			return nil
@@ -152,7 +169,7 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 
 		// Pass the walk's own path to the indexer, not the normalized form:
 		// on macOS the normalized name may not be what the filesystem accepts.
-		book, err := indexFile(path, canonical, info.Size(), info.ModTime().Unix(), format, opts.Covers)
+		book, err := indexFile(path, canonical, info.Size(), info.ModTime().Unix(), format, !opts.NoCovers)
 		if err != nil {
 			res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
 			report(path, ActionFailed, err)
@@ -297,12 +314,39 @@ func applyEPUBMetadata(b *Book, osPath string, covers bool) error {
 	}
 
 	if covers {
-		// A missing cover is normal and must not fail the scan.
-		if thumb, err := f.CoverThumbnailPNG(epub.DefaultThumbnailWidth); err == nil {
-			b.Cover = thumb
-		}
+		b.Cover = coverThumbnail(f)
 	}
 	return nil
+}
+
+// coverThumbnail is the book's cover as a JPEG thumbnail, or an empty, non-nil
+// slice when it has none. Empty is stored as a zero-length blob, which records
+// that the book was looked at, so it is not reopened on every scan; NULL means
+// it never was. A missing or unreadable cover is normal and never fails a scan.
+func coverThumbnail(f *epub.File) []byte {
+	thumb, err := f.CoverThumbnailJPEG(epub.DefaultThumbnailWidth)
+	if err != nil || thumb == nil {
+		return []byte{}
+	}
+	return thumb
+}
+
+// fillCover extracts the cover of an already indexed EPUB and stores it,
+// reporting whether one was found.
+func (db *DB) fillCover(id int64, osPath string) (bool, error) {
+	f, err := epub.Open(osPath)
+	if err != nil {
+		// Unreadable now, and its metadata was already indexed by filename.
+		// Record the look so it is not retried on every scan.
+		_, uerr := db.sql.Exec(`UPDATE books SET cover_blob = X'' WHERE id = ?`, id)
+		return false, uerr
+	}
+	defer f.Close()
+	thumb := coverThumbnail(f)
+	if _, err := db.sql.Exec(`UPDATE books SET cover_blob = ? WHERE id = ?`, thumb, id); err != nil {
+		return false, fmt.Errorf("store cover: %w", err)
+	}
+	return len(thumb) > 0, nil
 }
 
 // titleFromFilename derives a display title for books with no usable metadata.

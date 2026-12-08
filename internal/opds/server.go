@@ -370,9 +370,10 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	// Covers are extracted at scan time and stored in the index already
 	// downscaled, so cover and thumbnail are the same bytes. Splitting them
 	// would mean a second decode per request to save a few kilobytes on a LAN.
-	w.Header().Set("Content-Type", "image/png")
+	// Sniffed, because an index may hold PNGs from before covers were JPEG.
+	w.Header().Set("Content-Type", coverType(book.Cover))
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeContent(w, r, "cover.png", time.Unix(book.MTimeUnix, 0),
+	http.ServeContent(w, r, "", time.Unix(book.MTimeUnix, 0),
 		bytes.NewReader(book.Cover))
 }
 
@@ -444,4 +445,10 @@ func contentDisposition(b *library.Book) string {
 	}
 	name = library.SanitizeComponent(name) + extFor(b.Format)
 	return `attachment; filename*=UTF-8''` + url.PathEscape(name)
+}
+
+// coverType is the media type of a stored cover thumbnail: JPEG, or PNG in an
+// index written before thumbnails were JPEG.
+func coverType(cover []byte) string {
+	return http.DetectContentType(cover)
 }

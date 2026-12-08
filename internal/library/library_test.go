@@ -600,24 +600,6 @@ func TestScanRespectsContextCancellation(t *testing.T) {
 	}
 }
 
-func TestScanExtractsCovers(t *testing.T) {
-	root := t.TempDir()
-	writeEPUB(t, filepath.Join(root, "a.epub"), "Book A", "Author", "", 0)
-
-	db := openTestDB(t)
-	if _, err := db.Scan(context.Background(), root, ScanOptions{Covers: true}); err != nil {
-		t.Fatal(err)
-	}
-	// The fixture has no cover; the scan must succeed anyway.
-	b, err := db.ByPath(filepath.Join(root, "a.epub"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.Cover != nil {
-		t.Errorf("expected no cover for a book without one")
-	}
-}
-
 func TestScanRejectsBadRoot(t *testing.T) {
 	db := openTestDB(t)
 

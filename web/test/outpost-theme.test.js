@@ -160,6 +160,8 @@ test('motion: every transition and animation is timed and eased by the theme', (
       // The loading pulse repeats while it waits; it stops under reduced
       // motion with the rest (below).
       if (file === 'components/Loading.svelte' && value.startsWith('pulse ')) continue;
+      // So does a cover's sheen while its image is on its way.
+      if (file === 'components/Cover.svelte' && value.startsWith('sheen ')) continue;
       for (const part of value.split(/,(?![^(]*\))/)) {
         timed++;
         assert.match(part.trim(), /^[a-z-]+ var\(--dur(-[a-z]+)?\) var\(--ease-out\)$/, `${file}: ${m[1]}: ${part.trim()}`);

@@ -212,26 +212,27 @@ func (s *Service) ImportFiles(ctx context.Context, uploads []Upload, caller stri
 	return out, nil
 }
 
-// Cover returns a book's cover image, as extracted and downscaled at scan time.
-func (s *Service) Cover(id int64) ([]byte, int64, error) {
+// Cover returns a book's cover image, as extracted and downscaled at scan
+// time, with the book it belongs to.
+func (s *Service) Cover(id int64) ([]byte, *library.Book, error) {
 	b, err := s.DB.ByID(id)
 	if errors.Is(err, library.ErrNotFound) {
-		return nil, 0, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
+		return nil, nil, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	img, _, err := s.DB.Cover(id)
 	if errors.Is(err, library.ErrNotFound) {
-		return nil, 0, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
+		return nil, nil, fmt.Errorf("%w: no book with id %d", ErrNotFound, id)
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	if len(img) == 0 {
-		return nil, 0, fmt.Errorf("%w: book %d has no cover", ErrNotFound, id)
+		return nil, nil, fmt.Errorf("%w: book %d has no cover", ErrNotFound, id)
 	}
-	return img, b.MTimeUnix, nil
+	return img, b, nil
 }
 
 // CreateShelf adds a shelf: a saved query when query is set, otherwise a

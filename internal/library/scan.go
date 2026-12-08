@@ -62,7 +62,8 @@ type ScanResult struct {
 	Removed   int
 	Skipped   int
 	// Covers counts unchanged books whose cover was filled in because they
-	// were indexed before shelf extracted covers by default.
+	// were indexed without one: before shelf extracted covers by default,
+	// or by a scan with NoCovers.
 	Covers int
 	Errors []ScanError
 }

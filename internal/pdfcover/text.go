@@ -1,19 +1,33 @@
 package pdfcover
 
 // visibleTextOps counts the text-showing operators in a content stream that
-// draw visible glyphs. Text in render mode 3 (neither fill nor stroke) or 7
-// (clip only) is skipped: that is the invisible layer OCR lays over a scan,
-// and a scanned cover carries it without having typeset text on top.
+// draw visible glyphs. See scanContent.
+func visibleTextOps(content []byte) int {
+	n, _ := scanContent(content)
+	return n
+}
+
+// scanContent reads a content stream for two things: how many text-showing
+// operators draw visible glyphs, and the names of the XObjects it draws with
+// Do. Text in render mode 3 (neither fill nor stroke) or 7 (clip only) is
+// skipped: that is the invisible layer OCR lays over a scan, and a scanned
+// cover carries it without having typeset text on top.
+//
+// The names matter because a page's resources are not what it draws. They
+// may be inherited from the page tree, and some producers hang every page's
+// scan off one shared dictionary, so only a Do says which picture is on the
+// page.
 //
 // This is a tokenizer, not a parser. It needs only to tell operators from
 // operands, which means stepping over strings, which may contain anything,
 // and inline image data, which is binary.
-func visibleTextOps(content []byte) int {
+func scanContent(content []byte) (n int, drawn []string) {
 	var (
-		n       int
-		mode    = 0   // current text render mode
-		stack   []int // saved render modes, for q and Q
-		lastNum = -1  // the most recent integer operand, for Tr
+		mode     = 0   // current text render mode
+		stack    []int // saved render modes, for q and Q
+		overflow int   // q operators past maxSaveDepth, still owed a Q
+		lastNum  = -1  // the most recent integer operand, for Tr
+		lastName = ""  // the most recent name operand, for Do
 	)
 	i := 0
 	for i < len(content) {
@@ -40,9 +54,11 @@ func visibleTextOps(content []byte) int {
 			i++
 		case c == '/':
 			i++
+			start := i
 			for i < len(content) && !isSpace(content[i]) && !isDelim(content[i]) {
 				i++
 			}
+			lastName = string(content[start:i])
 		default:
 			start := i
 			for i < len(content) && !isSpace(content[i]) && !isDelim(content[i]) {
@@ -61,9 +77,18 @@ func visibleTextOps(content []byte) int {
 			case "Tr":
 				mode = lastNum
 			case "q":
-				stack = append(stack, mode)
+				// Capped, so a stream of nothing but q cannot grow the stack
+				// with its own length. Past the cap the mode is not saved,
+				// but the count keeps Q in step.
+				if len(stack) < maxSaveDepth {
+					stack = append(stack, mode)
+				} else {
+					overflow++
+				}
 			case "Q":
-				if len(stack) > 0 {
+				if overflow > 0 {
+					overflow--
+				} else if len(stack) > 0 {
 					mode = stack[len(stack)-1]
 					stack = stack[:len(stack)-1]
 				}
@@ -71,14 +96,27 @@ func visibleTextOps(content []byte) int {
 				if mode != 3 && mode != 7 {
 					n++
 				}
+			case "Do":
+				if lastName != "" && len(drawn) < maxDrawn {
+					drawn = append(drawn, lastName)
+				}
 			case "ID":
 				i = skipInlineImage(content, i)
 			}
-			lastNum = -1
+			lastNum, lastName = -1, ""
 		}
 	}
-	return n
+	return n, drawn
 }
+
+// maxDrawn caps the XObject names one content stream contributes. A cover
+// draws a handful; a hostile stream repeating Do must not grow the list
+// without bound.
+const maxDrawn = 256
+
+// maxSaveDepth caps the saved graphics states tracked. Real content nests a
+// few dozen deep at most.
+const maxSaveDepth = 256
 
 // skipLiteral steps over a (string), which may nest parentheses and escape
 // them, and returns the index after its closing parenthesis.

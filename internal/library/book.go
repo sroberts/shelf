@@ -261,7 +261,10 @@ type PathState struct {
 // Snapshot loads the stat-level state of every indexed book. Scanning compares
 // against this in memory rather than issuing a query per file.
 func (db *DB) Snapshot() (PathIndex, error) {
-	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256, cover_blob IS NULL FROM books`)
+	// typeof rather than IS NULL: SQLite answers typeof (and length) from the
+	// record header, but IS NULL loads the whole blob, overflow pages and
+	// all, which made every scan read the library's cover art.
+	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256, typeof(cover_blob) = 'null' FROM books`)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot index: %w", err)
 	}
@@ -316,11 +319,18 @@ const bookColumns = `id, sha256, doc_id, path, size, mtime_unix, format, title, 
  series, series_index, language, publisher, pubdate, identifiers, added_unix, ` + coverTypeColumn + `,
  meta_json, tags_flat`
 
-// coverTypeColumn sniffs a cover's type in SQL so that a listing never reads
-// the blob itself. Older indexes hold PNG thumbnails and newer ones JPEG, and
-// both stay valid, so the type comes from the bytes rather than an assumption.
+// coverTypeColumn sniffs a cover's type in SQL, so a listing never carries
+// cover bytes into Go. Older indexes hold PNG thumbnails and newer ones JPEG,
+// and both stay valid, so the type comes from the bytes rather than an
+// assumption.
+//
+// SQLite still reads each cover from disk to answer substr: only length and
+// typeof are answered from the record header. A book without a cover costs
+// nothing, because the length test comes first. A cover_type column filled at
+// write time would make listings free; it waits on a schema change, which
+// today rebuilds the index and drops shelf members (issue 57).
 const coverTypeColumn = `CASE
-   WHEN cover_blob IS NULL OR length(cover_blob) = 0 THEN ''
+   WHEN coalesce(length(cover_blob), 0) = 0 THEN ''
    WHEN substr(cover_blob, 1, 3) = X'FFD8FF' THEN 'image/jpeg'
    WHEN substr(cover_blob, 1, 8) = X'89504E470D0A1A0A' THEN 'image/png'
    ELSE 'application/octet-stream' END`

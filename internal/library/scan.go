@@ -32,6 +32,14 @@ type ScanOptions struct {
 	// keeps the existing cover when the new row carries none.
 	NoCovers bool
 
+	// NoBackfill skips filling in covers for unchanged books that were never
+	// checked for one. A rescan of one book's folder after an edit, an
+	// upload or a mail delivery sets it: the request is waiting, possibly
+	// holding a lock, and the folder may be the whole library under a flat
+	// naming template. The backfill belongs to full scans, `shelf scan` and
+	// `shelf serve --scan`, which nobody is waiting on.
+	NoBackfill bool
+
 	// Progress, when set, is called as each file is processed.
 	Progress func(ScanProgress)
 }
@@ -159,7 +167,7 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 			// library indexed while covers were opt-in, or before PDFs had
 			// covers, and it runs once per book, because a book with no
 			// cover is stored as an empty blob.
-			if !opts.NoCovers && hasCovers(format) && prev.CoverUnknown {
+			if !opts.NoCovers && !opts.NoBackfill && hasCovers(format) && prev.CoverUnknown {
 				filled, err := db.fillCover(path, canonical, format)
 				if err != nil {
 					res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
@@ -283,6 +291,12 @@ func indexFile(osPath, canonical string, size, mtime int64, format Format, cover
 			// A book whose metadata will not parse is still a book. Index it
 			// by filename rather than dropping it from the library.
 			b.Title = titleFromFilename(osPath)
+			// And it has no cover we can read. Say so with an empty cover:
+			// a nil one would keep whatever the file used to hold, and,
+			// not being NULL, it would never be looked at again.
+			if covers {
+				b.Cover = []byte{}
+			}
 		}
 	case FormatPDF:
 		b.Title = titleFromFilename(osPath)

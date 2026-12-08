@@ -402,3 +402,64 @@ func TestBackfillSkipsFormatsWithoutCovers(t *testing.T) {
 		}
 	}
 }
+
+// A book replaced by a file whose metadata will not parse has no cover shelf
+// can read. Keeping the old file's cover would show the wrong book's art, and
+// for good: a stored cover is never looked for again.
+func TestUnreadableReplacementClearsTheCover(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.epub")
+	writeCoveredEPUB(t, path, "Covered")
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("not a zip at all"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(coverOfPath(t, db, path)) != 0 {
+		t.Error("an unreadable replacement kept the old file's cover")
+	}
+	if coverUnknown(t, db, path) {
+		t.Error("an unreadable replacement was left marked as never checked")
+	}
+}
+
+// The rescan after an edit or upload covers one folder, and a request waits
+// on it. It indexes what changed, covers included, but leaves the backfill of
+// the folder's unchanged books to a full scan.
+func TestNoBackfillLeavesUnchangedBooksForAFullScan(t *testing.T) {
+	root := t.TempDir()
+	old := filepath.Join(root, "old.epub")
+	writeCoveredEPUB(t, old, "Old")
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true}); err != nil {
+		t.Fatal(err)
+	}
+	added := filepath.Join(root, "new.epub")
+	writeCoveredEPUB(t, added, "New")
+
+	res, err := db.Scan(context.Background(), root, ScanOptions{NoBackfill: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CoversFilled != 0 || !coverUnknown(t, db, old) {
+		t.Errorf("a NoBackfill rescan backfilled an unchanged book: %+v", res)
+	}
+	if len(coverOfPath(t, db, added)) == 0 {
+		t.Error("a NoBackfill rescan stored no cover for the book that changed")
+	}
+
+	res, err = db.Scan(context.Background(), root, ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CoversFilled != 1 || len(coverOfPath(t, db, old)) == 0 {
+		t.Errorf("the full scan after it did not backfill: %+v", res)
+	}
+}

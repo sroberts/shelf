@@ -85,7 +85,7 @@ func (s *Service) UpdateBook(id int64, p BookPatch, caller string) (*Book, error
 	if err := epub.Write(b.Path, patch); err != nil {
 		return nil, fmt.Errorf("write %s: %w", s.relPath(b.Path), err)
 	}
-	if _, err := s.DB.Scan(context.Background(), filepath.Dir(b.Path), library.ScanOptions{}); err != nil {
+	if _, err := s.DB.Scan(context.Background(), filepath.Dir(b.Path), library.ScanOptions{NoBackfill: true}); err != nil {
 		return nil, fmt.Errorf("re-index: %w", err)
 	}
 	updated, err := s.DB.ByPath(b.Path)
@@ -195,7 +195,7 @@ func (s *Service) ImportFiles(ctx context.Context, uploads []Upload, caller stri
 		}
 		// Import places the file but does not index it. Scanning only its
 		// folder is cheap and cannot remove anything outside it.
-		if _, err := s.DB.Scan(ctx, filepath.Dir(r.Dest), library.ScanOptions{}); err != nil {
+		if _, err := s.DB.Scan(ctx, filepath.Dir(r.Dest), library.ScanOptions{NoBackfill: true}); err != nil {
 			fail(name, fmt.Errorf("imported to %s but could not index it: %w", s.relPath(r.Dest), err))
 			continue
 		}

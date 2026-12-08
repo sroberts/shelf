@@ -26,6 +26,7 @@ import (
 	// images to TIFF and the upstream decoder rejects that colour model.
 	_ "github.com/hhrutter/tiff"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/filter"
 	pdfcpu "github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
@@ -49,7 +50,39 @@ const (
 
 	// maxCoverBytes caps the encoded bytes read for one image.
 	maxCoverBytes = 64 << 20
+
+	// contentBudget is how many decoded bytes of content stream, page and
+	// forms together, one PDF may cost. pdfcpu's own page-content reader
+	// decodes each stream up to 512 MiB and joins them with no total, so a
+	// small file listing one compressed stream many times asks for
+	// gigabytes. A cover page draws a picture and little else, so a page
+	// that overruns this is not a cover whatever it holds.
+	contentBudget = 4 << 20
+
+	// maxLookupBytes caps an indexed colour space's lookup table, which
+	// holds at most 256 entries of a few bytes each.
+	maxLookupBytes = 64 << 10
 )
+
+// errBudget is returned when a PDF's content asks for more than the budget.
+var errBudget = errors.New("content stream budget spent")
+
+// budget is the decoded bytes a PDF has left to spend on content streams.
+type budget struct{ left int64 }
+
+// decode decodes sd's content within both the budget and perStream bytes.
+func (b *budget) decode(sd *types.StreamDict, perStream int64) error {
+	limit := min(b.left, perStream)
+	if limit <= 0 {
+		// Never pass pdfcpu a limit of 0: it means its 512 MiB default.
+		return errBudget
+	}
+	if err := sd.DecodeWithLimit(limit); err != nil {
+		return err
+	}
+	b.left -= int64(len(sd.Content))
+	return nil
+}
 
 func init() {
 	// Keep pdfcpu away from $XDG_CONFIG_HOME/pdfcpu/config.yml, for the
@@ -63,69 +96,115 @@ func init() {
 // Thumbnail returns the cover of the PDF at path as a JPEG thumbnail of the
 // given width, or ErrNoCover when page 1 carries no page-shaped image.
 func Thumbnail(path string, width int) ([]byte, error) {
-	img, err := Image(path)
+	img, rotate, err := coverImage(path)
 	if err != nil {
 		return nil, err
+	}
+	if width <= 0 {
+		width = epub.DefaultThumbnailWidth
+	}
+	// Scale before turning: turning goes pixel by pixel, and a scan can be
+	// tens of megapixels. A page turned a quarter is scaled to the height
+	// that becomes the thumbnail's width.
+	if rotate == 90 || rotate == 270 {
+		b := img.Bounds()
+		// Round up: the scaler truncates the height it computes, and
+		// rounding down here would leave the thumbnail a pixel narrow.
+		img = turn(epub.Thumbnail(img, (width*b.Dx()+b.Dy()-1)/b.Dy()), rotate)
+	} else {
+		img = turn(epub.Thumbnail(img, width), rotate)
 	}
 	return epub.ThumbnailJPEG(img, width)
 }
 
-// Image returns the decoded cover image of the PDF at path.
-func Image(path string) (img image.Image, err error) {
+// Image returns the decoded cover image of the PDF at path, turned the way
+// a reader shows the page.
+func Image(path string) (image.Image, error) {
+	img, rotate, err := coverImage(path)
+	if err != nil {
+		return nil, err
+	}
+	return turn(img, rotate), nil
+}
+
+// coverImage returns the cover as stored, and the clockwise rotation, in
+// degrees, that the page asks for on display.
+func coverImage(path string) (img image.Image, rotate int, err error) {
 	// pdfcpu panics on some malformed input rather than returning an error.
 	// A scan of ten thousand books must not die on one of them.
 	defer func() {
 		if r := recover(); r != nil {
-			img, err = nil, fmt.Errorf("%w: pdf parser panic: %v", ErrNoCover, r)
+			img, rotate, err = nil, 0, fmt.Errorf("%w: pdf parser panic: %v", ErrNoCover, r)
 		}
 	}()
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
 
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
 	conf := model.NewDefaultConfiguration()
 	conf.ValidationMode = model.ValidationRelaxed
+	// Failing costs only a cover, so pdfcpu gets far less room than its
+	// defaults allow. ReadContext reads every object up front and allocates
+	// a stream's declared /Length before reading it. No stream can be longer
+	// than the file, so a tiny file claiming huge streams is refused rather
+	// than holding gigabytes it never fills.
+	conf.Limits.MaxStreamBytes = min(fi.Size(), conf.Limits.MaxStreamBytes)
+	conf.Limits.MaxDecodeBytes = 4 * epub.MaxImagePixels
+	conf.Limits.MaxImageBytes = 4 * epub.MaxImagePixels
+	conf.Limits.MaxImagePixels = epub.MaxImagePixels
+	conf.Limits.MaxObjectCount = 1_000_000
+	conf.Limits.MaxXRefEntries = 1_000_000
 	ctx, err := api.ReadContext(f, conf)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNoCover, err)
+		return nil, 0, fmt.Errorf("%w: %v", ErrNoCover, err)
 	}
-	if ctx.XRefTable.Encrypt != nil {
-		// Encrypted streams would need a password to decode.
-		return nil, fmt.Errorf("%w: pdf is encrypted", ErrNoCover)
-	}
+	// An encrypted PDF that needs a password to open has already failed in
+	// ReadContext. One with only an owner password, the usual print or copy
+	// restriction on a published ebook, opens with the empty user password
+	// and pdfcpu decrypts its streams, so it can still have a cover.
 	if err := ctx.EnsurePageCount(); err != nil || ctx.PageCount < 1 {
-		return nil, fmt.Errorf("%w: no pages", ErrNoCover)
+		return nil, 0, fmt.Errorf("%w: no pages", ErrNoCover)
 	}
 
 	page, _, attrs, err := ctx.PageDict(1, false)
 	if err != nil || page == nil || attrs == nil {
-		return nil, fmt.Errorf("%w: cannot read page 1", ErrNoCover)
+		return nil, 0, fmt.Errorf("%w: cannot read page 1", ErrNoCover)
 	}
-	pageW, pageH, ok := pageSize(attrs)
+	pageW, pageH, rotate, ok := pageSize(attrs)
 	if !ok {
-		return nil, fmt.Errorf("%w: page 1 has no size", ErrNoCover)
+		return nil, 0, fmt.Errorf("%w: page 1 has no size", ErrNoCover)
 	}
 
 	// A page that sets visible text is a typeset page, or text laid over a
 	// background, and either way its pictures are not a cover. Scans are
 	// spared by visibleTextOps, which skips the invisible OCR layer.
-	content, err := ctx.PageContent(page, 1)
+	spend := &budget{left: contentBudget}
+	content, err := pageContent(ctx.XRefTable, page, spend)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cannot read page 1 content", ErrNoCover)
+		return nil, 0, fmt.Errorf("%w: cannot read page 1 content: %v", ErrNoCover, err)
 	}
-	imgs, text := scanPage(ctx.XRefTable, content, attrs.Resources)
+	imgs, text, err := scanPage(ctx.XRefTable, content, attrs.Resources, spend)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %v", ErrNoCover, err)
+	}
 	if text > 0 {
-		return nil, fmt.Errorf("%w: page 1 sets text", ErrNoCover)
+		return nil, 0, fmt.Errorf("%w: page 1 sets text", ErrNoCover)
 	}
 
 	best, bestObj := (*types.StreamDict)(nil), 0
 	bestArea := 0
 	for _, c := range imgs {
 		w, h := c.width, c.height
-		if w < minCoverSide || h < minCoverSide || w*h > epub.MaxImagePixels {
+		// Divide rather than multiply: a file can declare sizes whose
+		// product overflows.
+		if w < minCoverSide || h < minCoverSide || w > epub.MaxImagePixels/h {
 			continue
 		}
 		if !sameShape(float64(w)/float64(h), pageW/pageH) {
@@ -136,30 +215,41 @@ func Image(path string) (img image.Image, err error) {
 		}
 	}
 	if best == nil {
-		return nil, ErrNoCover
+		return nil, 0, ErrNoCover
+	}
+
+	if err := boundImage(ctx.XRefTable, best); err != nil {
+		return nil, 0, fmt.Errorf("%w: page 1 image: %v", ErrNoCover, err)
 	}
 
 	// ExtractImage rather than RenderImage: it prepares the filter pipeline
 	// RenderImage assumes has already run (decant found this the hard way).
 	extracted, err := pdfcpu.ExtractImage(ctx, best, false, "", bestObj, false)
 	if err != nil || extracted == nil || extracted.Reader == nil {
-		return nil, fmt.Errorf("%w: page 1 image will not extract", ErrNoCover)
+		return nil, 0, fmt.Errorf("%w: page 1 image will not extract", ErrNoCover)
 	}
 	switch extracted.FileType {
 	case "jpg", "png", "tif":
 	default:
 		// JPEG 2000 and JBIG2 have no pure-Go decoder.
-		return nil, fmt.Errorf("%w: page 1 image is %s", ErrNoCover, extracted.FileType)
+		return nil, 0, fmt.Errorf("%w: page 1 image is %s", ErrNoCover, extracted.FileType)
 	}
 	data, err := io.ReadAll(io.LimitReader(extracted.Reader, maxCoverBytes))
 	if err != nil || len(data) == 0 {
-		return nil, fmt.Errorf("%w: page 1 image is empty", ErrNoCover)
+		return nil, 0, fmt.Errorf("%w: page 1 image is empty", ErrNoCover)
+	}
+	// The dictionary's Width and Height were checked above, but a JPEG is
+	// passed through as it is stored, and its own header is what the decoder
+	// believes. A file that disagrees with itself must not get to allocate
+	// gigabytes: a crash here is a restart loop under a supervisor.
+	if err := epub.CheckImageSize(data); err != nil {
+		return nil, 0, fmt.Errorf("%w: %v", ErrNoCover, err)
 	}
 	img, _, err = image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("%w: decode page 1 image: %v", ErrNoCover, err)
+		return nil, 0, fmt.Errorf("%w: decode page 1 image: %v", ErrNoCover, err)
 	}
-	return img, nil
+	return img, rotate, nil
 }
 
 type candidate struct {
@@ -180,20 +270,24 @@ const maxFormBytes = 4 << 20
 // it draws, looking into form XObjects as far as maxFormDepth. Text inside a
 // form counts: a slide deck's title over a background picture is often
 // drawn from a form, and that picture is not a cover.
-func scanPage(xt *model.XRefTable, content []byte, res types.Dict) (imgs []candidate, text int) {
-	text = visibleTextOps(content)
+//
+// Only XObjects that a content stream names with Do are looked at. A page's
+// resources can list far more than it draws, inherited from the page tree.
+func scanPage(xt *model.XRefTable, content []byte, res types.Dict, spend *budget) (imgs []candidate, text int, err error) {
 	seen := map[int]bool{}
-	var walk func(res types.Dict, depth int)
-	walk = func(res types.Dict, depth int) {
-		if res == nil {
+	var walk func(content []byte, res types.Dict, depth int)
+	walk = func(content []byte, res types.Dict, depth int) {
+		n, drawn := scanContent(content)
+		text += n
+		if res == nil || len(drawn) == 0 {
 			return
 		}
 		xobjs, err := xt.DereferenceDict(res["XObject"])
 		if err != nil || xobjs == nil {
 			return
 		}
-		for _, o := range xobjs {
-			ref, ok := o.(types.IndirectRef)
+		for _, nm := range drawn {
+			ref, ok := xobjs[nm].(types.IndirectRef)
 			if !ok || seen[ref.ObjectNumber.Value()] {
 				continue
 			}
@@ -215,36 +309,176 @@ func scanPage(xt *model.XRefTable, content []byte, res types.Dict) (imgs []candi
 				if depth >= maxFormDepth {
 					continue
 				}
-				if err := sd.DecodeWithLimit(maxFormBytes); err == nil {
-					text += visibleTextOps(sd.Content)
+				if derr := spend.decode(sd, maxFormBytes); derr != nil {
+					if errors.Is(derr, errBudget) {
+						err = derr
+						return
+					}
+					continue
 				}
+				// A form without resources of its own uses the page's.
 				inner, _ := xt.DereferenceDict(sd.Dict["Resources"])
-				walk(inner, depth+1)
+				if inner == nil {
+					inner = res
+				}
+				walk(sd.Content, inner, depth+1)
 			}
 		}
 	}
-	walk(res, 0)
-	return imgs, text
+	walk(content, res, 0)
+	return imgs, text, err
 }
 
-// pageSize returns the visible page size, turned for /Rotate, since a scan
-// of a portrait page stored landscape and rotated is still portrait.
-func pageSize(a *model.InheritedPageAttrs) (w, h float64, ok bool) {
+// pageContent returns page 1's content streams joined, decoded within the
+// budget. pdfcpu's PageContent would do the same with no total limit.
+func pageContent(xt *model.XRefTable, page types.Dict, spend *budget) ([]byte, error) {
+	o, err := xt.Dereference(page["Contents"])
+	if err != nil {
+		return nil, err
+	}
+	var refs []types.Object
+	switch v := o.(type) {
+	case nil:
+		return nil, nil // a blank page
+	case types.Array:
+		refs = v
+	case types.StreamDict:
+		refs = []types.Object{page["Contents"]}
+	default:
+		return nil, fmt.Errorf("page contents are a %T", o)
+	}
+	var out []byte
+	for _, r := range refs {
+		sd, _, err := xt.DereferenceStreamDict(r)
+		if err != nil {
+			return nil, err
+		}
+		if sd == nil {
+			continue
+		}
+		if err := spend.decode(sd, contentBudget); err != nil {
+			return nil, err
+		}
+		out = append(out, sd.Content...)
+		out = append(out, '\n')
+	}
+	return out, nil
+}
+
+// boundImage decodes the chosen image within a limit its size justifies,
+// and tries the streams pdfcpu will decode alongside it the same way.
+//
+// pdfcpu's image extraction decodes with its fixed 512 MiB ceiling whatever
+// the dictionary says, so a 600x900 image whose stream inflates to hundreds
+// of megabytes passes every size check. Decoded here first, the image keeps
+// its content and pdfcpu reuses it. A soft mask, stencil mask or colour
+// table is fetched afresh by pdfcpu, so for those a bounded trial decode of
+// a copy decides: one that would overrun means no cover.
+func boundImage(xt *model.XRefTable, sd *types.StreamDict) error {
+	w, h := dimension(xt, sd.Dict, "Width"), dimension(xt, sd.Dict, "Height")
+	// Room for 16 bits a sample and four samples a pixel, plus slack.
+	limit := min(int64(4*epub.MaxImagePixels), int64(w)*int64(h)*8+1<<20)
+
+	if n := len(sd.FilterPipeline); n > 0 && sd.FilterPipeline[n-1].Name == filter.DCT {
+		// pdfcpu decodes a CMYK JPEG and passes any other through. Tell the
+		// decoder which this is, as pdfcpu does, so the result is the same.
+		comp, err := pdfcpu.ColorSpaceComponents(xt, sd)
+		if err != nil {
+			return err
+		}
+		sd.CSComponents = comp
+	}
+	if err := sd.DecodeWithLimit(limit); err != nil {
+		return err
+	}
+
+	for _, key := range []string{"SMask", "Mask"} {
+		if err := tryDecode(xt, sd.Dict[key], limit); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	if cs, err := xt.Dereference(sd.Dict["ColorSpace"]); err == nil {
+		if arr, ok := cs.(types.Array); ok && len(arr) >= 4 {
+			if n, ok := arr[0].(types.Name); ok && n == "Indexed" {
+				if err := tryDecode(xt, arr[3], maxLookupBytes); err != nil {
+					return fmt.Errorf("colour table: %w", err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// tryDecode decodes o, when it is a stream, within limit. pdfcpu hands back
+// a fresh copy of a stream each time it is dereferenced, so this spends only
+// the trial's own memory.
+func tryDecode(xt *model.XRefTable, o types.Object, limit int64) error {
+	if o == nil {
+		return nil
+	}
+	sd, _, err := xt.DereferenceStreamDict(o)
+	if err != nil || sd == nil {
+		// Not a stream: a /Mask colour-key array, or nothing at all.
+		return nil
+	}
+	return sd.DecodeWithLimit(limit)
+}
+
+// pageSize returns the page box as the content is drawn into it, before
+// /Rotate, and the rotation, normalised to 0, 90, 180 or 270.
+//
+// The image is compared with the unrotated box because that is the space it
+// is drawn in: a portrait scan stored landscape with /Rotate 90 draws a
+// landscape image across a landscape box. The rotation is applied to the
+// decoded image afterwards, so the thumbnail stands the way a reader shows
+// the page.
+func pageSize(a *model.InheritedPageAttrs) (w, h float64, rotate int, ok bool) {
 	box := a.CropBox
 	if box == nil {
 		box = a.MediaBox
 	}
 	if box == nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	w, h = math.Abs(box.Width()), math.Abs(box.Height())
 	if w == 0 || h == 0 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	if r := ((a.Rotate % 360) + 360) % 360; r == 90 || r == 270 {
-		w, h = h, w
+	rotate = ((a.Rotate % 360) + 360) % 360
+	if rotate%90 != 0 {
+		rotate = 0 // /Rotate must be a multiple of 90; ignore anything else
 	}
-	return w, h, true
+	return w, h, rotate, true
+}
+
+// turn rotates img clockwise by degrees, which is 0, 90, 180 or 270: the
+// direction /Rotate turns a page for display.
+func turn(img image.Image, degrees int) image.Image {
+	if degrees == 0 {
+		return img
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	var dst *image.RGBA
+	if degrees == 180 {
+		dst = image.NewRGBA(image.Rect(0, 0, w, h))
+	} else {
+		dst = image.NewRGBA(image.Rect(0, 0, h, w))
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			c := img.At(b.Min.X+x, b.Min.Y+y)
+			switch degrees {
+			case 90:
+				dst.Set(h-1-y, x, c)
+			case 180:
+				dst.Set(w-1-x, h-1-y, c)
+			case 270:
+				dst.Set(y, w-1-x, c)
+			}
+		}
+	}
+	return dst
 }
 
 // sameShape reports whether two aspect ratios agree within aspectTolerance.

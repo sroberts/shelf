@@ -362,7 +362,13 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if len(book.Cover) == 0 {
+	img, _, err := s.catalog.db.Cover(book.ID)
+	if err != nil && !errors.Is(err, library.ErrNotFound) {
+		s.fail(w, r, err)
+		return
+	}
+	// A book removed between the lookup and this read has no cover either.
+	if len(img) == 0 {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -370,12 +376,11 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	// Covers are extracted at scan time and stored in the index already
 	// downscaled, so cover and thumbnail are the same bytes. Splitting them
 	// would mean a second decode per request to save a few kilobytes on a LAN.
-	// Sniffed, because an index may hold PNGs from before covers were JPEG.
-	w.Header().Set("Content-Type", coverType(book.Cover))
+	// Named from the bytes, and only ever JPEG or PNG: see coverType.
+	w.Header().Set("Content-Type", coverType(img))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeContent(w, r, "", time.Unix(book.MTimeUnix, 0),
-		bytes.NewReader(book.Cover))
+	http.ServeContent(w, r, "", time.Unix(book.MTimeUnix, 0), bytes.NewReader(img))
 }
 
 // lookup resolves a content hash to a book.

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"image"
 	"io"
 	"io/fs"
 	"os"
@@ -24,12 +23,22 @@ type ScanOptions struct {
 	// (size, mtime) fast path. Use after an external tool has edited books.
 	Deep bool
 
-	// NoCovers skips cover extraction, which makes a first scan of a large
-	// library substantially faster. Covers are extracted by default because
-	// every caller but a full-library scan touches only a few files, and a
-	// scan that skips them would leave the web UI, OPDS and TUI showing
-	// typeset stand-ins.
+	// NoCovers skips cover extraction. Covers are extracted by default on
+	// every path that indexes a changed file, because that touches only the
+	// files that changed. Skipping is for a first scan of a very large library
+	// on slow storage; a later scan without it fills the covers in.
+	//
+	// A scan that skips covers never clears one already stored: the upsert
+	// keeps the existing cover when the new row carries none.
 	NoCovers bool
+
+	// NoBackfill skips filling in covers for unchanged books that were never
+	// checked for one. A rescan of one book's folder after an edit, an
+	// upload or a mail delivery sets it: the request is waiting, possibly
+	// holding a lock, and the folder may be the whole library under a flat
+	// naming template. The backfill belongs to full scans, `shelf scan` and
+	// `shelf serve --scan`, which nobody is waiting on.
+	NoBackfill bool
 
 	// Progress, when set, is called as each file is processed.
 	Progress func(ScanProgress)
@@ -61,9 +70,8 @@ type ScanResult struct {
 	Unchanged int
 	Removed   int
 	Skipped   int
-	// Covers counts unchanged books whose cover was filled in because they
-	// were indexed without one: before shelf extracted covers by default,
-	// or by a scan with NoCovers.
+	// Covers counts unchanged books whose cover had never been looked
+	// for, typically because an older shelf indexed them without covers.
 	Covers int
 	Errors []ScanError
 }
@@ -154,14 +162,19 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 		prev, existing := known[canonical]
 		if existing && !opts.Deep &&
 			prev.Size == info.Size() && prev.MTimeUnix == info.ModTime().Unix() {
-			// A book indexed without covers has never been looked at for
-			// one. Look once; the result, even "none", is stored, so this
-			// costs nothing on the next scan.
-			if !opts.NoCovers && !prev.CoverChecked && hasCovers(format) {
-				if filled, err := db.fillCover(prev.ID, path, format); err != nil {
+			// The one exception to not opening an unchanged file: a book
+			// whose cover was never looked for. This is the backfill for a
+			// library indexed while covers were opt-in, or before PDFs had
+			// covers, and it runs once per book, because a book with no
+			// cover is stored as an empty blob.
+			if !opts.NoCovers && !opts.NoBackfill && hasCovers(format) && prev.CoverUnknown {
+				filled, err := db.fillCover(path, canonical, format)
+				if err != nil {
 					res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
 					report(path, ActionFailed, err)
-				} else if filled {
+					return nil
+				}
+				if filled {
 					res.Covers++
 				}
 			}
@@ -272,17 +285,26 @@ func indexFile(osPath, canonical string, size, mtime int64, format Format, cover
 		Format:    format,
 	}
 
-	if format == FormatEPUB {
+	switch format {
+	case FormatEPUB:
 		if err := applyEPUBMetadata(b, osPath, covers); err != nil {
 			// A book whose metadata will not parse is still a book. Index it
 			// by filename rather than dropping it from the library.
 			b.Title = titleFromFilename(osPath)
+			// And it has no cover we can read. Say so with an empty cover:
+			// a nil one would keep whatever the file used to hold, and,
+			// not being NULL, it would never be looked at again.
+			if covers {
+				b.Cover = []byte{}
+			}
 		}
-	} else {
+	case FormatPDF, FormatXTC:
 		b.Title = titleFromFilename(osPath)
 		if covers {
-			b.Cover = extractCover(osPath, format)
+			b.Cover = pageCoverOf(osPath, format)
 		}
+	default:
+		b.Title = titleFromFilename(osPath)
 	}
 
 	if b.Title == "" {
@@ -320,70 +342,66 @@ func applyEPUBMetadata(b *Book, osPath string, covers bool) error {
 	}
 
 	if covers {
-		b.Cover = coverThumbnail(f)
+		b.Cover = coverOf(f)
 	}
 	return nil
 }
 
-// coverThumbnail is the book's cover as a JPEG thumbnail, or an empty, non-nil
-// slice when it has none. Empty is stored as a zero-length blob, which records
-// that the book was looked at, so it is not reopened on every scan; NULL means
-// it never was. A missing or unreadable cover is normal and never fails a scan.
-func coverThumbnail(f *epub.File) []byte {
-	thumb, err := f.CoverThumbnailJPEG(epub.DefaultThumbnailWidth)
-	if err != nil || thumb == nil {
-		return []byte{}
+// coverOf returns the book's cover thumbnail, or an empty non-nil slice when
+// it has none. The distinction matters in the index: NULL means "never looked"
+// and is what a scan backfills, empty means "looked, there is none" and stops
+// every later scan from reopening the file to find out again.
+func coverOf(f *epub.File) []byte {
+	// A missing or undecodable cover is normal and must not fail the scan.
+	if thumb, err := f.CoverThumbnail(epub.DefaultThumbnailWidth); err == nil && len(thumb) > 0 {
+		return thumb
 	}
-	return thumb
+	return []byte{}
 }
 
-// hasCovers reports whether a format can carry a cover. TXT cannot, and
-// keeps its typeset stand-in.
-func hasCovers(f Format) bool {
-	return f == FormatEPUB || f == FormatPDF || f == FormatXTC
-}
+// hasCovers reports whether shelf can find a cover in a format. TXT cannot,
+// and keeps its typeset stand-in.
+func hasCovers(f Format) bool { return f == FormatEPUB || f == FormatPDF || f == FormatXTC }
 
-// extractCover is the cover of the file at osPath as stored in the index: a
-// JPEG thumbnail, an empty slice when the file has none (or it cannot be
-// read), or nil for a format with no cover to look for.
-func extractCover(osPath string, format Format) []byte {
-	var img image.Image
+// pageCoverOf returns the thumbnail of a PDF's or an XTC's first-page cover,
+// or an empty non-nil slice when there is none: see coverOf for why empty
+// matters.
+func pageCoverOf(osPath string, format Format) []byte {
+	var thumb []byte
 	var err error
 	switch format {
-	case FormatEPUB:
-		f, err := epub.Open(osPath)
-		if err != nil {
+	case FormatPDF:
+		thumb, err = cover.PDFThumbnail(osPath, epub.DefaultThumbnailWidth)
+	case FormatXTC:
+		img, xerr := cover.XTC(osPath)
+		if xerr != nil {
 			return []byte{}
 		}
-		defer f.Close()
-		return coverThumbnail(f)
-	case FormatPDF:
-		img, err = cover.PDF(osPath)
-	case FormatXTC:
-		img, err = cover.XTC(osPath)
-	default:
-		return nil
+		thumb, err = epub.ThumbnailJPEG(img, epub.DefaultThumbnailWidth)
 	}
-	if err != nil {
-		return []byte{}
-	}
-	thumb, err := epub.ThumbnailJPEG(img, epub.DefaultThumbnailWidth)
-	if err != nil {
+	if err != nil || len(thumb) == 0 {
 		return []byte{}
 	}
 	return thumb
 }
 
-// fillCover extracts the cover of an already indexed book and stores it,
-// reporting whether one was found. An unreadable file stores "none" too, so
-// it is not retried on every scan.
-func (db *DB) fillCover(id int64, osPath string, format Format) (bool, error) {
-	thumb := extractCover(osPath, format)
-	if thumb == nil {
-		return false, nil
+// fillCover extracts the cover of an indexed book whose file has not changed
+// and stores it, without re-reading anything else. It reports whether a cover
+// was found. A file that will not open is recorded as having no cover rather
+// than failing: the full index pass already accepted it as a book.
+func (db *DB) fillCover(osPath, canonical string, format Format) (bool, error) {
+	thumb := []byte{}
+	switch format {
+	case FormatEPUB:
+		if f, err := epub.Open(osPath); err == nil {
+			thumb = coverOf(f)
+			f.Close()
+		}
+	case FormatPDF, FormatXTC:
+		thumb = pageCoverOf(osPath, format)
 	}
-	if _, err := db.sql.Exec(`UPDATE books SET cover_blob = ? WHERE id = ?`, thumb, id); err != nil {
-		return false, fmt.Errorf("store cover: %w", err)
+	if err := db.setCover(canonical, thumb); err != nil {
+		return false, err
 	}
 	return len(thumb) > 0, nil
 }

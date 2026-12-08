@@ -179,7 +179,10 @@ Rescan is cheap: stat every file, compare `(size, mtime)`, and hash only when th
 
 - Parse `META-INF/container.xml` → OPF path → Dublin Core fields, `<meta>` refinements (EPUB 3 `belongs-to-collection` for series, `calibre:series` legacy meta for compatibility with existing libraries).
 - Write back by rewriting the OPF entry inside the zip and repacking with `archive/zip`, preserving the `mimetype` entry first and stored (not deflated). Getting this wrong breaks EPUB validity, so it needs a dedicated test with a golden file.
-- Cover extraction: OPF `<meta name="cover">` → manifest item, or the `properties="cover-image"` item in EPUB 3. Downscale to 256 px wide PNG for the index.
+- Cover extraction: OPF `<meta name="cover">` → manifest item, or the `properties="cover-image"` item in EPUB 3. Downscale to 256 px wide JPEG for the index, drawn onto white first because JPEG has no alpha.
+- PDF covers are found, not rendered: shelf has no rasterizer. When page 1 stands portrait and draws an image shaped like the page (within 15%), at least 150 px a side, and sets no visible text, that image is the cover; a /Rotate turns it upright. This covers scans and ebooks exported to PDF. Text in render mode 3 is the invisible OCR layer on a scan and does not count. Visible text means a typeset page, or a title over a background picture, which as a thumbnail would be the background alone. Those PDFs, and landscape ones, keep the title stand-in. `internal/cover` does this with pdfcpu, which decant already compiles in.
+- An XTC's cover is its first page, read as the firmware reads it (14.4).
+- `cover_blob` is NULL when no one has looked for a cover and empty when the book has none. A scan fills in NULLs for EPUB, PDF and XTC once. TXT has no cover.
 - Never rewrite a file just to normalize metadata during sync. Metadata writes are an explicit user action.
 
 ---

@@ -266,7 +266,7 @@ func (p *Poller) importMessage(ctx context.Context, m Message, seen map[string]b
 	// Import places the file but does not index it. Scanning just the folder
 	// it landed in is cheap — unchanged files are only stat'ed — and cannot
 	// remove anything outside that folder.
-	if _, err := p.DB.Scan(ctx, filepath.Dir(results[0].Dest), library.ScanOptions{}); err != nil {
+	if _, err := p.DB.Scan(ctx, filepath.Dir(results[0].Dest), library.ScanOptions{NoBackfill: true}); err != nil {
 		return false, fmt.Errorf("index %s: %w", results[0].Dest, err)
 	}
 	seen[key] = true

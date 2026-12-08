@@ -51,7 +51,9 @@ back the other way; the device is a dumb, path-stable target.
 - `internal/convert` — PDF to EPUB, compiled in, cached and quality-assessed.
 - `internal/cover` — covers for formats that do not declare one: an XTC's first page (layout read off
   the firmware's `lib/Xtc`, read-only), and the picture filling a PDF's first page. Nothing renders a
-  PDF page, so a PDF opening on typeset text keeps the stand-in. It uses pdfcpu directly (already
+  PDF page, so a PDF opening on typeset text, or on any visible text, keeps the stand-in;
+  only what page 1 draws with `Do` counts, and its content decodes within one shared budget.
+  `pdftest` writes the one-page PDFs its tests use. It uses pdfcpu directly (already
   compiled in through decant): read only the first page, never `ReadValidateAndOptimize`, which
   walks the whole document; recover pdfcpu's panics; keep `model.ConfigPath = "disable"`.
 - `internal/kosync` — KOReader progress sync: document ids, store, and an embedded server.

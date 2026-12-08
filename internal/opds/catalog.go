@@ -354,11 +354,12 @@ func (c *Catalog) bookEntry(b *library.Book) Entry {
 		Href: acquisitionHref(b),
 	})
 
-	if len(b.Cover) > 0 {
-		typ := coverType(b.Cover)
+	if b.HasCover() {
+		// The type is read off the stored bytes: indexes built before covers
+		// were JPEG still hold PNG, and both are served as they are.
 		e.Links = append(e.Links,
-			Link{Rel: RelImage, Type: typ, Href: coverPrefix + b.SHA256},
-			Link{Rel: RelThumbnail, Type: typ, Href: thumbPrefix + b.SHA256},
+			Link{Rel: RelImage, Type: b.CoverType, Href: coverPrefix + b.SHA256},
+			Link{Rel: RelThumbnail, Type: b.CoverType, Href: thumbPrefix + b.SHA256},
 		)
 	}
 

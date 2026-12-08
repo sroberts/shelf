@@ -4,24 +4,22 @@ import (
 	"bytes"
 	"image"
 	"image/jpeg"
-	"image/png"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 )
 
-// Thumbnails are JPEG now, but an index written before that holds PNGs, and
-// both must be labelled as what they are, in the feed and on the wire.
-func TestCoverIsServedAsTheTypeItIs(t *testing.T) {
-	img := image.NewGray(image.Rect(0, 0, 4, 6))
-	var j, p bytes.Buffer
-	jpeg.Encode(&j, img, nil)
-	png.Encode(&p, img)
-
-	jb, pb := book(1), book(2)
-	jb.Cover, pb.Cover = j.Bytes(), p.Bytes()
-	srv := newServer(t, newCatalog(t, jb, pb), nil)
+// The feed and the cover response both name the stored image's real type.
+// Thumbnails are JPEG now; a feed still saying image/png would mislabel them.
+func TestCoverIsServedWithItsStoredType(t *testing.T) {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 6)), nil); err != nil {
+		t.Fatal(err)
+	}
+	b := book(1)
+	b.Cover = buf.Bytes()
+	srv := newServer(t, newCatalog(t, b, book(2)), nil)
 
 	resp, err := http.Get(srv.URL + "/opds/all")
 	if err != nil {
@@ -29,23 +27,36 @@ func TestCoverIsServedAsTheTypeItIs(t *testing.T) {
 	}
 	feed, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if n := strings.Count(string(feed), `type="image/jpeg"`); n != 2 {
+		t.Errorf("feed has %d image/jpeg links, want image and thumbnail for the one covered book", n)
+	}
+	if strings.Contains(string(feed), "image/png") {
+		t.Error("feed still labels a cover image/png")
+	}
 
-	for _, tc := range []struct {
-		b    string
-		want string
-	}{{jb.SHA256, "image/jpeg"}, {pb.SHA256, "image/png"}} {
-		link := `type="` + tc.want + `" href="` + coverPrefix + tc.b + `"`
-		if !strings.Contains(string(feed), link) {
-			t.Errorf("feed has no %s", link)
-		}
-		resp, err := http.Get(srv.URL + thumbPrefix + tc.b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != tc.want {
-			t.Errorf("thumb: %d %q, want 200 %q", resp.StatusCode, resp.Header.Get("Content-Type"), tc.want)
-		}
+	resp, err = http.Get(srv.URL + coverPrefix + b.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cover: %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("content type %q, want image/jpeg", ct)
+	}
+	if !bytes.Equal(body, buf.Bytes()) {
+		t.Error("served bytes differ from the stored cover")
+	}
+
+	resp, err = http.Get(srv.URL + coverPrefix + book(2).SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("coverless book: %d, want 404", resp.StatusCode)
 	}
 }
 

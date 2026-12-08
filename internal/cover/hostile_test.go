@@ -48,6 +48,23 @@ func stream(dict string, data []byte) string {
 	return fmt.Sprintf("<< %s /Length %d >>\nstream\n%s\nendstream", dict, len(data), data)
 }
 
+// drawAll is a content stream that draws each of xobjDict's n names. Only
+// what a page draws can be its cover, so the walk follows Do, not the
+// resource dictionary.
+func drawAll(n int) []byte {
+	var s strings.Builder
+	for i := range n {
+		fmt.Fprintf(&s, "/X%d Do ", i)
+	}
+	return []byte(s.String())
+}
+
+// drawn is a page content stream that draws the XObject named name across
+// the page.
+func drawn(name string) string {
+	return stream("", []byte("q 600 0 0 900 0 0 cm /"+name+" Do Q"))
+}
+
 // xobjDict names the same object n times, which costs a few bytes a name.
 func xobjDict(n, objNr int) string {
 	var s strings.Builder
@@ -67,10 +84,11 @@ func TestPDFFormFanOutIsBounded(t *testing.T) {
 	p := rawPDF(t,
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Resources "+xobjDict(n, 4)+" >>",
-		stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources "+xobjDict(n, 5), nil),
-		stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources "+xobjDict(n, 6), nil),
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Contents 7 0 R /Resources "+xobjDict(n, 4)+" >>",
+		stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources "+xobjDict(n, 5), drawAll(n)),
+		stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources "+xobjDict(n, 6), drawAll(n)),
 		stream("/Type /XObject /Subtype /Image /Width 600 /Height 900 /ColorSpace /DeviceGray /BitsPerComponent 8", []byte{0}),
+		stream("", drawAll(n)),
 	)
 	done := make(chan struct{})
 	go func() {
@@ -103,8 +121,9 @@ func TestPDFImageDecompressionBombIsRefused(t *testing.T) {
 	p := rawPDF(t,
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Resources << /XObject << /Im 4 0 R >> >> >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Contents 5 0 R /Resources << /XObject << /Im 4 0 R >> >> >>",
 		stream("/Type /XObject /Subtype /Image /Width 600 /Height 900 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/FlateDecode /FlateDecode]", outer),
+		drawn("Im"),
 	)
 	before := totalAlloc()
 	_, err := PDF(p)
@@ -127,8 +146,9 @@ func TestPDFFlateImageWithinItsSizeDecodes(t *testing.T) {
 	p := rawPDF(t,
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Resources << /XObject << /Im 4 0 R >> >> >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Contents 5 0 R /Resources << /XObject << /Im 4 0 R >> >> >>",
 		stream("/Type /XObject /Subtype /Image /Width 600 /Height 900 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", zlibBytes(t, pix)),
+		drawn("Im"),
 	)
 	img, err := PDF(p)
 	if err != nil {
@@ -144,12 +164,14 @@ func TestPDFFlateImageWithinItsSizeDecodes(t *testing.T) {
 func TestPDFHostileDimensionsAndCycles(t *testing.T) {
 	for name, objs := range map[string][]string{
 		"wrapping dimensions": {
-			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Resources << /XObject << /Im 4 0 R >> >> >>",
+			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Contents 5 0 R /Resources << /XObject << /Im 4 0 R >> >> >>",
 			stream("/Type /XObject /Subtype /Image /Width 4294967296 /Height 4294967296 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", zlibBytes(t, make([]byte, 1<<20))),
+			drawn("Im"),
 		},
 		"self-containing form": {
-			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Resources << /XObject << /F 4 0 R >> >> >>",
-			stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /F 4 0 R >> >>", nil),
+			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 900] /Contents 5 0 R /Resources << /XObject << /F 4 0 R >> >> >>",
+			stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /F 4 0 R >> >>", []byte("/F Do")),
+			drawn("F"),
 		},
 	} {
 		p := rawPDF(t, append([]string{

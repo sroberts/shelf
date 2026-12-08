@@ -437,7 +437,7 @@ func resolveBook(db *library.DB, ref string) (*library.Book, error) {
 
 // rescanOne refreshes the index entry for a single file after it changed on disk.
 func rescanOne(db *library.DB, path string) error {
-	_, err := db.Scan(context.Background(), filepath.Dir(path), library.ScanOptions{})
+	_, err := db.Scan(context.Background(), filepath.Dir(path), library.ScanOptions{NoBackfill: true})
 	return err
 }
 

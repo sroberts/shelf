@@ -248,7 +248,7 @@ func TestCover(t *testing.T) {
 		}
 		defer f.Close()
 
-		data, err := f.CoverThumbnailJPEG(DefaultThumbnailWidth)
+		data, err := f.CoverThumbnail(DefaultThumbnailWidth)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,7 +271,7 @@ func TestCover(t *testing.T) {
 		f := openBytes(t, small)
 		defer f.Close()
 
-		data, err := f.CoverThumbnailJPEG(256)
+		data, err := f.CoverThumbnail(256)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -280,25 +280,27 @@ func TestCover(t *testing.T) {
 		}
 	})
 
-	t.Run("transparent areas become white, not black", func(t *testing.T) {
+	t.Run("transparency becomes white, not black", func(t *testing.T) {
+		// JPEG has no alpha. Encoding an RGBA image drops alpha, which turns a
+		// fully transparent pixel into black; the thumbnail must composite it.
 		clear := image.NewNRGBA(image.Rect(0, 0, 40, 60))
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, clear); err != nil {
+		var src bytes.Buffer
+		if err := png.Encode(&src, clear); err != nil {
 			t.Fatal(err)
 		}
 		f := openBytes(t, newBuilder().
 			addString(containerPath, containerXML).
 			addString("OEBPS/content.opf", epub3OPF).
-			add("OEBPS/images/cover.png", buf.Bytes()))
+			add("OEBPS/images/cover.png", src.Bytes()))
 		defer f.Close()
 
-		data, err := f.CoverThumbnailJPEG(256)
+		data, err := f.CoverThumbnail(256)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r, g, b, _ := decodeJPEG(t, data).At(20, 30).RGBA()
 		if r>>8 < 250 || g>>8 < 250 || b>>8 < 250 {
-			t.Errorf("transparent pixel = (%d,%d,%d), want white", r>>8, g>>8, b>>8)
+			t.Errorf("transparent pixel encoded as (%d,%d,%d), want white", r>>8, g>>8, b>>8)
 		}
 	})
 

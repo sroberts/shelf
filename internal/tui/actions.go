@@ -435,7 +435,7 @@ func (m libraryModel) writeMetadata(b *library.Book, patch epub.Patch) tea.Cmd {
 		if err := epub.Write(path, patch); err != nil {
 			return actionDoneMsg{err: err}
 		}
-		if _, err := db.Scan(context.Background(), filepath.Dir(path), library.ScanOptions{}); err != nil {
+		if _, err := db.Scan(context.Background(), filepath.Dir(path), library.ScanOptions{NoBackfill: true}); err != nil {
 			return actionDoneMsg{err: err}
 		}
 		return actionDoneMsg{status: "saved " + filepath.Base(path)}
@@ -554,7 +554,7 @@ func (m libraryModel) importFile(path string) tea.Cmd {
 		if results[0].Err != nil {
 			return actionDoneMsg{err: results[0].Err}
 		}
-		if _, err := db.Scan(context.Background(), filepath.Dir(results[0].Dest), library.ScanOptions{}); err != nil {
+		if _, err := db.Scan(context.Background(), filepath.Dir(results[0].Dest), library.ScanOptions{NoBackfill: true}); err != nil {
 			return actionDoneMsg{err: err}
 		}
 		return actionDoneMsg{status: "imported " + results[0].Dest}

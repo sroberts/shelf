@@ -5,44 +5,71 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"image"
+	"image/color"
 	"image/png"
-	"path"
-	"strings"
 	"testing"
 )
 
-// epubWithCover is an EPUB that declares a PNG cover the EPUB 3 way.
-func epubWithCover(t *testing.T, title, author string) []byte {
+// coveredEPUBBytes is a minimal EPUB 3 whose manifest declares a PNG
+// cover-image. writeEPUB's books have none, which is the case issue #55 is
+// about: the index rarely had a cover to show.
+func coveredEPUBBytes(t *testing.T, title, author string) []byte {
 	t.Helper()
-	src := epubBytes(t, title, author)
-	zr, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
+	img := image.NewRGBA(image.Rect(0, 0, 60, 90))
+	for y := 0; y < 90; y++ {
+		for x := 0; x < 60; x++ {
+			img.Set(x, y, color.RGBA{R: 40, G: 60, B: 120, A: 255})
+		}
+	}
+	var cover bytes.Buffer
+	if err := png.Encode(&cover, img); err != nil {
+		t.Fatal(err)
+	}
+	opf := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>%s</dc:title>
+    <dc:creator>%s</dc:creator>
+    <dc:identifier id="id">urn:uuid:%s</dc:identifier>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="art" href="art.png" media-type="image/png" properties="cover-image"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>`, title, author, title)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	mt := []byte("application/epub+zip")
+	w, err := zw.CreateRaw(&zip.FileHeader{
+		Name: "mimetype", Method: zip.Store, CRC32: crc32.ChecksumIEEE(mt),
+		CompressedSize64: uint64(len(mt)), UncompressedSize64: uint64(len(mt)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var img bytes.Buffer
-	if err := png.Encode(&img, image.NewGray(image.Rect(0, 0, 60, 90))); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, f := range zr.File {
-		if !strings.HasSuffix(f.Name, ".opf") {
-			if err := zw.Copy(f); err != nil {
-				t.Fatal(err)
-			}
-			continue
+	w.Write(mt)
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{
+		{"META-INF/container.xml", []byte(`<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`)},
+		{"OEBPS/content.opf", []byte(opf)},
+		{"OEBPS/c1.xhtml", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Text.</p></body></html>`)},
+		{"OEBPS/art.png", cover.Bytes()},
+	} {
+		w, err := zw.Create(e.name)
+		if err != nil {
+			t.Fatal(err)
 		}
-		rc, _ := f.Open()
-		var opf bytes.Buffer
-		opf.ReadFrom(rc)
-		rc.Close()
-		s := strings.Replace(opf.String(), "</manifest>",
-			`<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/></manifest>`, 1)
-		w, _ := zw.Create(f.Name)
-		w.Write([]byte(s))
-		w, _ = zw.Create(path.Join(path.Dir(f.Name), "cover.png"))
-		w.Write(img.Bytes())
+		w.Write(e.body)
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
@@ -50,32 +77,45 @@ func epubWithCover(t *testing.T, title, author string) []byte {
 	return buf.Bytes()
 }
 
-func TestUploadedBookHasItsCoverAndAnEditKeepsIt(t *testing.T) {
+func TestUploadedBookHasItsCover(t *testing.T) {
 	f := newRealFixture(t)
-	resp, res := upload(t, f, map[string][]byte{"dune.epub": epubWithCover(t, "Dune", "Frank Herbert")})
+	resp, res := upload(t, f, map[string][]byte{"dune.epub": coveredEPUBBytes(t, "Dune", "Frank Herbert")})
 	if resp.StatusCode != 200 || len(res.Imported) != 1 {
 		t.Fatalf("upload: %d %+v", resp.StatusCode, res)
 	}
-	id := res.Imported[0].ID
-
-	book := func() Book {
-		t.Helper()
-		_, body := f.do(t, "GET", fmt.Sprintf("/v1/books/%d", id), "", "")
-		var b Book
-		json.Unmarshal(body, &b)
-		return b
+	if !res.Imported[0].HasCover {
+		t.Error("an uploaded EPUB that declares a cover came back with has_cover false")
 	}
-	if !book().HasCover {
-		t.Fatal("an uploaded EPUB with a cover has has_cover false")
-	}
-	if resp, _ := f.do(t, "GET", fmt.Sprintf("/v1/books/%d/cover", id), "", ""); resp.StatusCode != 200 {
+	b := f.book(t, "Dune")
+	if resp, _ := f.do(t, "GET", fmt.Sprintf("/v1/books/%d/cover", b.ID), "", ""); resp.StatusCode != 200 {
 		t.Errorf("cover: %d, want 200", resp.StatusCode)
 	}
+}
 
-	if resp, body := f.do(t, "PATCH", fmt.Sprintf("/v1/books/%d", id), "application/json", `{"title":"Dune Messiah"}`); resp.StatusCode != 200 {
+// A metadata edit rewrites the EPUB and rescans its folder. It used to rescan
+// without covers, and the upsert wrote NULL over the one already stored.
+func TestPatchBookKeepsItsCover(t *testing.T) {
+	f := newRealFixture(t)
+	if resp, res := upload(t, f, map[string][]byte{"dune.epub": coveredEPUBBytes(t, "Dune", "Frank Herbert")}); resp.StatusCode != 200 || len(res.Imported) != 1 {
+		t.Fatalf("upload: %d %+v", resp.StatusCode, res)
+	}
+	before := f.book(t, "Dune")
+	if !before.HasCover() {
+		t.Fatal("precondition: the uploaded book has no cover")
+	}
+
+	resp, body := f.do(t, "PATCH", fmt.Sprintf("/v1/books/%d", before.ID), "application/json", `{"title":"Dune Messiah"}`)
+	if resp.StatusCode != 200 {
 		t.Fatalf("patch: %d %s", resp.StatusCode, body)
 	}
-	if b := book(); b.Title != "Dune Messiah" || !b.HasCover {
-		t.Errorf("after an edit: title %q, has_cover %v; the edit must keep the cover", b.Title, b.HasCover)
+	var got Book
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Dune Messiah" {
+		t.Errorf("title = %q", got.Title)
+	}
+	if !got.HasCover {
+		t.Error("editing a book's metadata removed its cover")
 	}
 }

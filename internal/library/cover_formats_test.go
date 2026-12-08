@@ -76,15 +76,12 @@ func TestScanStoresCoversForPDFAndXTC(t *testing.T) {
 		t.Errorf("backfill filled %d covers, want the PDF's and the XTC's", res.Covers)
 	}
 	for _, p := range []string{pdf, xtc} {
-		b, err := db.ByPath(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := jpeg.Decode(bytes.NewReader(b.Cover)); err != nil {
+		// Listings carry no cover bytes; the cover is read on its own.
+		if _, err := jpeg.Decode(bytes.NewReader(coverOfPath(t, db, p))); err != nil {
 			t.Errorf("%s: cover is not a JPEG thumbnail: %v", filepath.Base(p), err)
 		}
 	}
-	if b, _ := db.ByPath(txt); b.Cover != nil {
+	if !coverUnknown(t, db, txt) {
 		t.Error("a TXT got a cover")
 	}
 
@@ -94,7 +91,7 @@ func TestScanStoresCoversForPDFAndXTC(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{pdf, xtc} {
-		if b, _ := db2.ByPath(p); len(b.Cover) == 0 {
+		if len(coverOfPath(t, db2, p)) == 0 {
 			t.Errorf("%s: no cover on a first scan", filepath.Base(p))
 		}
 	}

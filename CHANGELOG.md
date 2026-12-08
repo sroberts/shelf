@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - PDF and XTC books get covers too. An XTC's cover is its first page, as on the reader's sleep screen. A PDF's is the picture filling its first page, as in scanned books and most ebook PDFs; a PDF that opens on typeset text, or on a landscape page, keeps the typeset stand-in. Books already in the library get theirs on the next scan.
+- The library shows a real cover at its own shape (a scanned page or an XTC page is not a 2:3 paperback), without the spine fold on page-shaped covers. Where the same file is indexed at two paths, both cards and rows show the path, since only one copy is likely pinned on the reader.
+
+### Changed
+- The library's list view puts series, format (when not EPUB) and year on the author line, leaving progress and size as its only columns; on a phone a title may wrap to two lines. Cards and rows no longer stay lifted or tinted after a tap on a touch screen, and keyboard focus lifts a cover as hover does.
+
+### Fixed
+- Screen readers no longer hear a book's reading progress before its title in the library grid, and Safari announces the library as a list.
 
 ## [0.5.0] - 2026-12-07
 

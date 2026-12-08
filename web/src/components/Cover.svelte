@@ -9,14 +9,22 @@
   let { book, eager = false } = $props();
 
   let failed = $state(false);
+  // A real cover keeps its own shape: a PDF scan or an XTC page (3:5) is not
+  // a 2:3 paperback, and cropping it to one cuts off part of the cover. The
+  // clamp keeps an odd image from flattening or overflowing the plinth.
+  let ratio = $state(null);
+  function measure(e) {
+    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+    if (w > 0 && h > 0) ratio = Math.min(0.8, Math.max(0.62, w / h));
+  }
   const palette = $derived(coverPalette(book.title + (book.authors?.[0] ?? '')));
   // sha256 changes whenever the file does, so a metadata edit busts the cache.
   const src = $derived(`${coverUrl(book.id)}?v=${(book.sha256 || '').slice(0, 12)}`);
 </script>
 
-<div class="cover" style:--bg={palette.background} style:--plate-ink={palette.ink} style:--plate-rule={palette.rule} style:--plate-sub={palette.sub}>
+<div class="cover" class:page={ratio && Math.abs(ratio - 2 / 3) > 0.03} style:aspect-ratio={book.has_cover && !failed && ratio ? ratio : null} style:--bg={palette.background} style:--plate-ink={palette.ink} style:--plate-rule={palette.rule} style:--plate-sub={palette.sub}>
   {#if book.has_cover && !failed}
-    <img {src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" onerror={() => (failed = true)} />
+    <img {src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" onload={measure} onerror={() => (failed = true)} />
   {:else}
     <div class="plate {palette.layout}" aria-hidden="true">
       <span class="title">{book.title}</span>
@@ -47,6 +55,11 @@
     width: 6%;
     background: linear-gradient(90deg, rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.05) 55%, transparent);
     pointer-events: none;
+  }
+
+  /* A scanned page or an XTC page is not a bound book: no spine fold. */
+  .cover.page::after {
+    display: none;
   }
 
   img {
@@ -83,7 +96,7 @@
   }
 
   .title {
-    font-size: clamp(0.7rem, 12cqi, 1.6rem);
+    font-size: clamp(0.62rem, 11.5cqi, 1.6rem);
     font-weight: 700;
     line-height: 1.08;
     letter-spacing: -0.02em;
@@ -92,7 +105,10 @@
     line-clamp: 5;
     -webkit-box-orient: vertical;
     overflow: hidden;
-    overflow-wrap: anywhere;
+    /* Break between words, and inside one only when it cannot fit on a line
+       by itself. Not hyphens: auto, which WebKit applies to words that would
+       have fit ("Ar-chive"). */
+    overflow-wrap: break-word;
   }
 
   .rule {

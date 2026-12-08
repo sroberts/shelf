@@ -1,0 +1,188 @@
+/* The Showroom. Near-white and near-black grounds, neutral greys with no warm
+   or cool cast, and one accent: near-black (near-white in dark mode). The
+   books are the colour; the interface lends only meaning (danger, caution).
+   Every text pairing below is checked at WCAG 2.2 AA in both modes, and
+   field edges at 3:1. Secondary text (--muted) stays off --tile-2, where it
+   falls to 4.2:1.
+
+   Under Outpost the operator's theme wins (spec §18). The gateway serves
+   /.outpost/theme.css, which internal/ui links ahead of this file; every token
+   below reads its --op-* role first and falls back to the Showroom value, so
+   the same stylesheet is the Showroom standalone and the operator's theme under
+   Outpost. Sizes, spacing, control heights, borders, focus, motion and icons
+   follow the theme the same way. Only what encodes data or a book's depth
+   stays shelf's own: cover colours, caution, and the covers' own shadows,
+   which the theme has no tokens for.
+
+   Light and dark go through light-dark(), not a prefers-color-scheme block.
+   A theme can fix its mode to dark on a device set to light; light-dark()
+   follows the color-scheme the theme set on :root, so shelf's own colours
+   change with the theme's rather than with the device. */
+
+/* The default when no theme says otherwise. :where() keeps it at zero
+   specificity, so the theme's own :root color-scheme wins. */
+:where(:root) {
+  color-scheme: light dark;
+}
+
+:root {
+  --ground: var(--op-bg, light-dark(#ffffff, #000000));
+  --tile: var(--op-surface, light-dark(#f5f5f7, #1c1c1e)); /* the plinth a cover sits on; secondary surfaces */
+  --tile-2: var(--op-surface-raised, light-dark(#e8e8ed, #2c2c2e)); /* pressed, selected and segmented fills */
+  --ink: var(--op-text, light-dark(#1d1d1f, #f5f5f7));
+  --ink-2: var(--op-text-dim, light-dark(#424245, #d1d1d6));
+  --muted: var(--op-text-dim, light-dark(#6e6e73, #98989d));
+  --hairline: var(--op-rule, light-dark(#d2d2d7, #38383a));
+  --field-border: var(--op-field-edge, light-dark(#86868b, #7c7c80)); /* 3.3:1 on tile, 3.6:1 on ground */
+
+  /* The primary action is ink, under any theme (spec §18 "Roles"). */
+  --primary: var(--op-text, light-dark(#1d1d1f, #f5f5f7));
+  --primary-hover: var(--op-text-press, light-dark(#000000, #ffffff));
+  --primary-ink: var(--op-bg, light-dark(#ffffff, #000000));
+  /* The accent marks things: the selected filter, progress, a running job.
+     In the Showroom it is the same near-black as ink; a theme may colour it. */
+  --accent: var(--op-accent, light-dark(#1d1d1f, #f5f5f7));
+  --accent-ink: var(--op-on-accent, light-dark(#ffffff, #000000));
+
+  /* --danger is text and outlines on the ground; a filled destructive button
+     or alarm is --danger-plate labelled --on-danger. */
+  --danger: var(--op-danger-ink, light-dark(#c62a1e, #ff7066));
+  --danger-plate: var(--op-danger-plate, light-dark(#c62a1e, #ff7066));
+  --on-danger: var(--op-on-danger, light-dark(#ffffff, #000000));
+  --danger-wash: color-mix(in srgb, var(--danger) 9%, var(--ground));
+  /* Caution is a routine state (a guard, a warning about a plan), not danger,
+     and the theme has no token for it that is promised as text. */
+  --caution: light-dark(#8a5300, #f0a83a);
+  --caution-wash: light-dark(#fdf3e3, #33240c);
+  --focus: var(--op-focus, light-dark(#1d1d1f, #f5f5f7));
+  /* The scrim behind a dialog. Under a theme, the theme's. */
+  --scrim: var(--op-overlay, light-dark(rgb(0 0 0 / 0.32), rgb(0 0 0 / 0.6)));
+
+  /* Only covers and overlays cast shadows. A shadow barely shows on a dark
+     plinth, so in dark the cover also gets a faint light rim: the lift still
+     reads at night. */
+  --lift:
+    0 0 0 1px light-dark(transparent, rgb(255 255 255 / 0.1)),
+    0 1px 2px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.6)),
+    0 12px 26px -8px light-dark(rgb(0 0 0 / 0.28), rgb(0 0 0 / 0.9));
+  --lift-hover:
+    0 0 0 1px light-dark(transparent, rgb(255 255 255 / 0.16)),
+    0 2px 4px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.6)),
+    0 20px 34px -10px light-dark(rgb(0 0 0 / 0.32), rgb(0 0 0 / 0.95));
+  --float: var(
+    --op-shadow-2,
+    0 0 0 1px light-dark(transparent, #38383a),
+    0 2px 6px light-dark(rgb(0 0 0 / 0.06), transparent),
+    0 16px 48px -12px light-dark(rgb(0 0 0 / 0.24), rgb(0 0 0 / 0.8))
+  );
+
+  /* A floating layer (a dialog, a menu, the drop card) sits on the theme's
+     raised surface inside a border of its layer edge, and adds its shadow,
+     so it stands off even in a flat theme whose shadows are none (spec §18).
+     An older Outpost has no layer edge and gives the rule. Standalone the
+     layer is the ground with no border, lifted by --float alone, as before:
+     the border's width falls back to 0. */
+  --layer: var(--op-surface-raised, light-dark(#ffffff, #000000));
+  --layer-edge: var(--op-layer-edge, var(--op-rule, light-dark(#d2d2d7, #38383a)));
+  --layer-edge-w: var(--op-border-width, 0px);
+  /* A raised control (the segmented toggle's thumb, the primary button):
+     flat in the Showroom, the theme's own lift under one. */
+  --raise: var(--op-shadow-1, none);
+
+  /* Rules and dividers take the theme's border weight, which may be 0px; a
+     field's or a control's own edge never drops under 1px. */
+  --rule-w: var(--op-border-width, 1px);
+  --edge-w: max(var(--op-border-width, 1px), 1px);
+
+  /* Focus is a ring of the theme's width at its offset. Fields and the
+     search boxes draw theirs inside in the Showroom, and outside under a
+     theme, where the field keeps an edge in the focus colour. */
+  --focus-w: var(--op-focus-width, 2px);
+  --focus-off: var(--op-focus-offset, 2px);
+  --focus-off-field: var(--op-focus-offset, -1px);
+  --focus-off-inset: var(--op-focus-offset, -2px);
+  --focus-field-edge: var(--op-focus, transparent);
+
+  /* Some themes make both of these monospace; nothing here assumes the sans
+     is proportional. */
+  --sans: var(--op-font-sans, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif);
+  --mono: var(--op-font-mono, ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
+
+  /* Type scale: page title, section title, lede, body, meta, small. Under a
+     theme the sizes are the theme's (spec §18, "Sizes come from the theme
+     too"): each takes the nearest step of its scale, and the sizes between
+     steps keep their proportion to its body size. Small never drops under
+     12px, however compact the theme. Every fallback is the Showroom's own
+     size, so standalone nothing changes. Reading text (a book's
+     description) keeps its own size. */
+  --text-display: var(--op-text-2xl, clamp(1.75rem, 1.35rem + 1.6vw, 2.5rem));
+  --text-title: var(--op-text-xl, 1.25rem);
+  --text-lede: var(--op-text-lg, 1.0625rem);
+  --text-body: var(--op-text-base, 1rem);
+  --text-book: calc(var(--op-text-base, 1rem) * 0.9375); /* a book's title under its cover */
+  --text-meta: var(--op-text-sm, 0.875rem);
+  --text-small: max(0.75rem, calc(var(--op-text-sm, 0.875rem) * 13 / 14));
+  /* Tab labels and key hints: never smaller than the Showroom's own. */
+  --text-tiny: max(0.6875rem, calc(var(--op-text-base, 1rem) * 0.6875));
+  --leading: var(--op-leading, 1.5);
+  --weight-strong: var(--op-weight-strong, 650);
+
+  /* Spacing steps on the theme's unit: 8px standalone and comfortable, 6px
+     compact. Layout stays shelf's; the theme sets the step. Standalone the
+     steps are 0.25, 0.5, 0.75, 1, 1.5, 2 and 2.5rem. */
+  --space: var(--op-space, 0.5rem);
+  --space-1: calc(var(--space) * 0.5);
+  --space-2: var(--space);
+  --space-3: calc(var(--space) * 1.5);
+  --space-4: calc(var(--space) * 2);
+  --space-5: calc(var(--space) * 3);
+  --space-6: calc(var(--space) * 4);
+  --space-7: calc(var(--space) * 5);
+
+  /* Control heights. A theme gives one height to buttons and inputs, so a
+     row of them lines up; standalone each keeps the Showroom's own:
+     buttons 36px, fields 40px, and the bar's search and the filter pills
+     32px. A finger still gets 44px under a compact theme (base.css). */
+  --control-h: var(--op-control-height, 2.25rem);
+  --field-h: var(--op-control-height, 2.5rem);
+  --control-h-tight: var(--op-control-height, 2rem);
+
+  /* A theme gives one corner for buttons, inputs and cards, and one for
+     pills (square in some themes). Covers keep their own: a book's corner is
+     the book's, not the interface's. */
+  --radius-tile: var(--op-radius, 18px);
+  --radius: var(--op-radius, 12px);
+  --radius-sm: calc(var(--op-radius, 12px) * 2 / 3);
+  --radius-pill: var(--op-radius-pill, 999px);
+  --radius-cover: 3px;
+  --gap: var(--space-4);
+  --page: 76rem;
+  --bar: 3.25rem;
+  --tabs: 3.75rem;
+  /* Motion, for a change of state only. Under a theme its curve and timing,
+     which theme.css sets to 0ms for a viewer who asked for reduced motion.
+     Nothing waits on transitionend: a 0ms transition fires none. A press
+     and a colour change are fast; something entering, leaving or moving is
+     the longer duration. */
+  --ease-out: var(--op-ease, cubic-bezier(0.16, 1, 0.3, 1));
+  --dur-fast: var(--op-duration-fast, 0.15s);
+  --dur-press: var(--op-duration-fast, 0.1s);
+  --dur: var(--op-duration, 0.28s);
+  --dur-move: var(--op-duration, 0.2s);
+  --dur-lift: var(--op-duration, 0.35s);
+  --dur-enter: var(--op-duration, 0.3s);
+  --dur-fill: var(--op-duration, 0.4s);
+
+  /* Icons: Lucide's outline at its own sizes standalone. Under a theme
+     (html[data-outpost-theme], base.css) they take the theme's size, in em
+     of the text beside them, its stroke on Lucide's 24-unit grid, and its
+     joins and caps. */
+  --icon-size: var(--op-icon-size, 1em);
+  --icon-stroke: var(--op-icon-stroke, 2);
+  --icon-join: var(--op-icon-join, round);
+  --icon-cap: var(--op-icon-cap, round);
+  /* The select's drawn chevron. A data URI cannot read a variable or follow
+     the colour scheme, so it is a mid grey that clears 3:1 on a light or a
+     dark ground alike. */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2386868b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}

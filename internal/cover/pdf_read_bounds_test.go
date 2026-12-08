@@ -175,6 +175,8 @@ func TestObjectStreamsOverrunningTheirBudgetAreRefused(t *testing.T) {
 		bodies = append(bodies, "") // free entries, overridden by inStm
 	}
 	// Without the budget this kept 1 GiB; the trial decodes cost a few times
-	// the 32 MiB budget, since each grows its buffer by doubling.
-	hostileWithin(t, xrefStreamPDF(t, bodies, inStm, nil), 160<<20)
+	// the 32 MiB budget, since each grows its buffer by doubling: about
+	// 150 MiB, and 180 MiB under the race detector, which CI runs. The
+	// ceiling separates bounded from unbounded, not one bound from another.
+	hostileWithin(t, xrefStreamPDF(t, bodies, inStm, nil), 256<<20)
 }

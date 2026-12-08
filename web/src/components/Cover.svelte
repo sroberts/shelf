@@ -9,22 +9,32 @@
   let { book, eager = false } = $props();
 
   let failed = $state(false);
+  // Until the image arrives the cover is an empty, book-shaped slot with a
+  // slow sheen, so a page of covers still loading reads as loading rather
+  // than as books without covers.
+  let loaded = $state(false);
   // A real cover keeps its own shape: a PDF scan or an XTC page (3:5) is not
   // a 2:3 paperback, and cropping it to one cuts off part of the cover. The
   // clamp keeps an odd image from flattening or overflowing the plinth.
   let ratio = $state(null);
-  function measure(e) {
-    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+  function measure(img) {
+    const { naturalWidth: w, naturalHeight: h } = img;
     if (w > 0 && h > 0) ratio = Math.min(0.8, Math.max(0.62, w / h));
+    loaded = true;
+  }
+  // A cover from the browser's cache can finish before the load handler is
+  // attached, and then never reports a load.
+  function settled(img) {
+    if (img.complete && img.naturalWidth > 0) measure(img);
   }
   const palette = $derived(coverPalette(book.title + (book.authors?.[0] ?? '')));
   // sha256 changes whenever the file does, so a metadata edit busts the cache.
   const src = $derived(`${coverUrl(book.id)}?v=${(book.sha256 || '').slice(0, 12)}`);
 </script>
 
-<div class="cover" class:page={ratio && Math.abs(ratio - 2 / 3) > 0.03} style:aspect-ratio={book.has_cover && !failed && ratio ? ratio : null} style:--bg={palette.background} style:--plate-ink={palette.ink} style:--plate-rule={palette.rule} style:--plate-sub={palette.sub}>
+<div class="cover" class:loading={book.has_cover && !failed && !loaded} class:page={ratio && Math.abs(ratio - 2 / 3) > 0.03} style:aspect-ratio={book.has_cover && !failed && ratio ? ratio : null} style:--bg={palette.background} style:--plate-ink={palette.ink} style:--plate-rule={palette.rule} style:--plate-sub={palette.sub}>
   {#if book.has_cover && !failed}
-    <img {src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" onload={measure} onerror={() => (failed = true)} />
+    <img {src} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" {@attach settled} onload={(e) => measure(e.currentTarget)} onerror={() => (failed = true)} />
   {:else}
     <div class="plate {palette.layout}" aria-hidden="true">
       <span class="title">{book.title}</span>
@@ -67,6 +77,39 @@
     height: 100%;
     object-fit: cover;
     display: block;
+    transition: opacity var(--dur-enter) var(--ease-out);
+  }
+
+  /* Neutral rather than the stand-in's colour: the slot will hold a picture,
+     and flashing a typeset cover first would show a different book. The
+     sheen starts late so a cover that arrives quickly never flickers. */
+  .cover.loading {
+    background: var(--tile-2);
+  }
+
+  .cover.loading img {
+    opacity: 0;
+  }
+
+  .cover.loading::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      100deg,
+      transparent 30%,
+      light-dark(rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.07)) 50%,
+      transparent 70%
+    );
+    transform: translateX(-100%);
+    animation: sheen 1.6s 0.3s var(--ease-out) infinite;
+    pointer-events: none;
+  }
+
+  @keyframes sheen {
+    to {
+      transform: translateX(100%);
+    }
   }
 
   .plate {

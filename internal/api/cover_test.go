@@ -119,3 +119,29 @@ func TestPatchBookKeepsItsCover(t *testing.T) {
 		t.Error("editing a book's metadata removed its cover")
 	}
 }
+
+// The web UI's cover URL carries the book's hash, so it can be cached for
+// good; any other URL must still be revalidated, since an edit keeps the id.
+func TestCoverIsCachedOnlyUnderItsHash(t *testing.T) {
+	f := newRealFixture(t)
+	resp, res := upload(t, f, map[string][]byte{"dune.epub": coveredEPUBBytes(t, "Dune", "Frank Herbert")})
+	if resp.StatusCode != 200 || len(res.Imported) != 1 {
+		t.Fatalf("upload: %d %+v", resp.StatusCode, res)
+	}
+	id := res.Imported[0].ID
+	_, body := f.do(t, "GET", fmt.Sprintf("/v1/books/%d", id), "", "")
+	var b Book
+	json.Unmarshal(body, &b)
+
+	for _, c := range []struct{ query, want string }{
+		{"?v=" + b.SHA256[:12], "private, max-age=31536000, immutable"},
+		{"", "private, no-cache"},
+		{"?v=000000000000", "private, no-cache"},
+		{"?v=" + b.SHA256[:4], "private, no-cache"},
+	} {
+		resp, _ := f.do(t, "GET", fmt.Sprintf("/v1/books/%d/cover%s", id, c.query), "", "")
+		if got := resp.Header.Get("Cache-Control"); resp.StatusCode != 200 || got != c.want {
+			t.Errorf("cover%s: %d %q, want 200 %q", c.query, resp.StatusCode, got, c.want)
+		}
+	}
+}

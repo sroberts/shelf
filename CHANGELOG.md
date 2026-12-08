@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
 ### Added
 - PDF and XTC books get covers too. An XTC's cover is its first page, as on the reader's sleep screen. A PDF's is the picture filling its first page, as in scanned books and most ebook PDFs; a PDF that opens on typeset text, or on a landscape page, keeps the typeset stand-in. Books already in the library get theirs on the next scan.
 - The library shows a real cover at its own shape (a scanned page or an XTC page is not a 2:3 paperback), without the spine fold on page-shaped covers. Where the same file is indexed at two paths, both cards and rows show the path, since only one copy is likely pinned on the reader.
@@ -17,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - Screen readers no longer hear a book's reading progress before its title in the library grid, and Safari announces the library as a list.
+- Covers load faster and the library feels responsive while they do. A cover is now kept by the browser until its book changes, instead of being re-checked with the server on every page, and one still on its way shows as an empty book with a slow sheen rather than a blank.
 
 ## [0.5.0] - 2026-12-07
 

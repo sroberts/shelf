@@ -61,16 +61,23 @@ func (s *Server) getCover(w http.ResponseWriter, r *http.Request, _ string) {
 	if !ok {
 		return
 	}
-	img, mtime, err := s.svc.Cover(id)
+	img, b, err := s.svc.Cover(id)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", http.DetectContentType(img))
-	// Private: the cover is behind a login. Revalidated rather than cached
-	// for long, because an edit can change it while the URL stays the same.
-	w.Header().Set("Cache-Control", "private, no-cache")
-	http.ServeContent(w, r, "", time.Unix(mtime, 0), bytes.NewReader(img))
+	// Private: the cover is behind a login. The web UI asks for it with the
+	// book's hash in ?v=, which changes whenever the file does, so that URL
+	// can be kept for good. Revalidating it instead cost a round trip through
+	// the gateway per cover per page, which is what made a shelf slow to
+	// fill. Any other URL may outlive an edit and is revalidated.
+	if v := r.URL.Query().Get("v"); len(v) >= 12 && strings.HasPrefix(b.SHA256, v) {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
+	http.ServeContent(w, r, "", time.Unix(b.MTimeUnix, 0), bytes.NewReader(img))
 }
 
 // uploadBooks takes multipart/form-data with one or more "file" parts. Each

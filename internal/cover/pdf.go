@@ -69,6 +69,88 @@ const (
 // errBudget is returned when a PDF's content asks for more than the budget.
 var errBudget = errors.New("content stream budget spent")
 
+// errReadBudget is returned when reading a PDF asks for more than its size
+// can justify.
+var errReadBudget = errors.New("pdf read budget spent")
+
+const (
+	// maxObjStmBytes caps one object stream's decoded size.
+	maxObjStmBytes = 8 << 20
+
+	// objStmBudget caps all of a PDF's object streams decoded together.
+	// pdfcpu decodes each on first use and keeps it, so a few kilobytes of
+	// compressed object streams, each holding one object the page walk
+	// reads, would otherwise keep hundreds of megabytes each.
+	objStmBudget = 32 << 20
+)
+
+// readAllowance is how many bytes pdfcpu may ask to read from a file of
+// size bytes. Every object is read through a fresh 4 KiB buffer and every
+// stream into one of its declared length, so an honest file costs its size
+// plus a few kilobytes an object. Past this, the file is naming the same
+// bytes over and over.
+func readAllowance(size int64) int64 {
+	return 32<<20 + 8*size
+}
+
+// objectAllowance is how many objects a file of size bytes may declare.
+func objectAllowance(size int64) int {
+	return int(min(max(size/2, 100_000), 1_000_000))
+}
+
+// meteredFile counts the bytes pdfcpu asks to read, by the size of the
+// buffer it reads into rather than what comes back: pdfcpu allocates a
+// stream's declared length before reading it, so a stream at the end of the
+// file that claims the file's whole length costs that much while yielding a
+// few bytes. Spent, it fails every read and cancels the parse, whose loops
+// check the context between objects.
+type meteredFile struct {
+	rs     io.ReadSeeker
+	left   int64
+	cancel context.CancelFunc
+}
+
+func (m *meteredFile) Read(p []byte) (int, error) {
+	m.left -= int64(len(p))
+	if m.left < 0 {
+		m.cancel()
+		return 0, errReadBudget
+	}
+	return m.rs.Read(p)
+}
+
+func (m *meteredFile) Seek(offset int64, whence int) (int64, error) {
+	return m.rs.Seek(offset, whence)
+}
+
+// checkObjectStreams decodes a copy of every object stream within one
+// shared limit, and fails if together they overrun it. pdfcpu keeps each
+// object stream's decoded bytes once any object in it is read, with no
+// total, so this has to be settled before the page walk reads anything.
+func checkObjectStreams(xt *model.XRefTable, limit int64) error {
+	for _, e := range xt.Table {
+		if e == nil {
+			continue
+		}
+		osd, ok := e.Object.(types.ObjectStreamDict)
+		if !ok {
+			continue
+		}
+		if limit <= 0 {
+			return errBudget
+		}
+		// A copy: the table's own entry keeps its content undecoded, and
+		// this trial's bytes are garbage as soon as it returns.
+		sd := osd.StreamDict
+		sd.Content = nil
+		if err := sd.DecodeWithLimit(min(limit, maxObjStmBytes)); err != nil {
+			return err
+		}
+		limit -= int64(len(sd.Content))
+	}
+	return nil
+}
+
 // budget is the decoded bytes a PDF has left to spend on content streams.
 type budget struct{ left int64 }
 
@@ -161,18 +243,44 @@ func coverImage(path string) (img image.Image, rotate int, err error) {
 	// than the file, so a tiny file claiming huge streams is refused rather
 	// than holding gigabytes it never fills.
 	conf.Limits.MaxStreamBytes = min(fi.Size(), conf.Limits.MaxStreamBytes)
-	conf.Limits.MaxDecodeBytes = 4 * epub.MaxImagePixels
 	conf.Limits.MaxImageBytes = 4 * epub.MaxImagePixels
 	conf.Limits.MaxImagePixels = epub.MaxImagePixels
-	conf.Limits.MaxObjectCount = 1_000_000
-	conf.Limits.MaxXRefEntries = 1_000_000
+	// Each cross-reference entry costs a table entry of a couple of hundred
+	// bytes whether or not the file holds the object, and a compressed xref
+	// stream spends about a byte on one: 10 KiB claiming a million objects
+	// took 200 MiB. No real object takes less than a few bytes of file even
+	// compressed, so the count follows the size.
+	conf.Limits.MaxObjectCount = objectAllowance(fi.Size())
+	conf.Limits.MaxXRefEntries = conf.Limits.MaxObjectCount
+	// Object streams are the only streams ReadContext decodes with these
+	// limits: their prologs while reading, and their objects when first
+	// dereferenced. Each holds a few hundred small objects, so a few
+	// megabytes is generous, and checkObjectStreams bounds their total.
+	conf.Limits.MaxDecodeBytes = maxObjStmBytes
+	conf.Limits.MaxObjectStreamFirst = 1 << 20
 	// Read, not ReadValidateAndOptimize: validating and optimizing walks the
 	// whole document, which took seconds on an ordinary PDF.
 	rc, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
-	ctx, err := pdfcpu.ReadWithContext(rc, f, conf)
+	// pdfcpu parses every cross-reference entry at the offset it names, and
+	// neither checks that the object there has the entry's number nor keeps
+	// two entries from naming one offset. So a few kilobytes of compressed
+	// xref can name one large object a hundred thousand times, and each is
+	// read, allocated and parsed afresh: 7 KiB asked for 13 GiB. Metering the
+	// reads bounds that work by the file's size whatever the xref says.
+	//
+	// One cost is out of reach from here: pdfcpu decodes a cross-reference
+	// stream with no context (read.go, xRefStreamDict), so with its fixed
+	// 512 MiB limit rather than these. A 400 KiB file can make one parse
+	// hold about 900 MiB for a moment. It is bounded, and freed before the
+	// read goes on, but fixing it needs pdfcpu to pass its limits through.
+	mf := &meteredFile{rs: f, left: readAllowance(fi.Size()), cancel: cancel}
+	ctx, err := pdfcpu.ReadWithContext(rc, mf, conf)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %v", ErrNoCover, err)
+	}
+	if err := checkObjectStreams(ctx.XRefTable, objStmBudget); err != nil {
+		return nil, 0, fmt.Errorf("%w: object streams: %v", ErrNoCover, err)
 	}
 	// An encrypted PDF that needs a password to open has already failed in
 	// ReadContext. One with only an owner password, the usual print or copy

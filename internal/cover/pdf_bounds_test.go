@@ -52,8 +52,21 @@ func zeros(t *testing.T, n int) []byte {
 // it allocated doing so.
 func hostile(t *testing.T, objs []pdftest.Object) {
 	t.Helper()
+	hostileBytes(t, pdftest.Assemble(objs))
+}
+
+// hostileBytes is hostile for a file pdftest.Assemble cannot describe.
+func hostileBytes(t *testing.T, data []byte) {
+	t.Helper()
+	hostileWithin(t, data, allocCeiling)
+}
+
+// hostileWithin is hostileBytes with its own allocation ceiling, for files
+// whose refusal is bounded but not small.
+func hostileWithin(t *testing.T, data []byte, ceiling uint64) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "hostile.pdf")
-	if err := os.WriteFile(path, pdftest.Assemble(objs), 0o644); err != nil {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runtime.GC()
@@ -64,8 +77,8 @@ func hostile(t *testing.T, objs []pdftest.Object) {
 	if !errors.Is(err, ErrNoCover) {
 		t.Errorf("err = %v, want ErrNoCover", err)
 	}
-	if spent := after.TotalAlloc - before.TotalAlloc; spent > allocCeiling {
-		t.Errorf("allocated %d MiB looking for a cover, want under %d", spent>>20, allocCeiling>>20)
+	if spent := after.TotalAlloc - before.TotalAlloc; spent > ceiling {
+		t.Errorf("allocated %d MiB looking for a cover, want under %d", spent>>20, ceiling>>20)
 	}
 }
 

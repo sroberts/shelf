@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
 )
 
@@ -36,6 +37,20 @@ type Server struct {
 
 	// Realm names the catalog in the browser's credential prompt.
 	Realm string
+
+	// Identify, when set, recognises a request a front proxy has already
+	// authenticated, which then skips Basic. Under Outpost's login gateway
+	// that is a verified identity token: a browser user signed in there would
+	// otherwise be asked for a second password. A request it does not
+	// recognise — the reader, on a public path, carries no token — still
+	// falls through to Basic, so this only ever widens who gets in by what
+	// the proxy vouches for.
+	Identify func(*http.Request) (user string, ok bool)
+
+	// Limiter, when set, refuses an address after repeated wrong passwords.
+	// The catalog is one of the reader's public paths, so under Funnel it is
+	// on the internet.
+	Limiter *kosync.Limiter
 }
 
 // NewServer builds a server over a catalog.
@@ -113,13 +128,26 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
+		if s.Identify != nil {
+			if _, ok := s.Identify(r); ok {
+				next(w, r)
+				return
+			}
+		}
 
 		username, password, ok := r.BasicAuth()
 		if !ok {
 			s.challenge(w)
 			return
 		}
+		if !s.Limiter.Allowed(r) {
+			s.log.Warn("too many failed sign-ins; refusing", "remote", kosync.ClientIP(r))
+			w.Header().Set("Retry-After", strconv.Itoa(s.Limiter.RetryAfter()))
+			http.Error(w, "too many attempts; try again later", http.StatusTooManyRequests)
+			return
+		}
 		if err := s.Auth.CheckPassword(username, password); err != nil {
+			s.Limiter.Failed(r)
 			// Same log-versus-response split as kosync: the operator needs the
 			// attempted username, the client gets nothing to enumerate with.
 			s.log.Info("opds authentication failed",
@@ -127,6 +155,7 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 			s.challenge(w)
 			return
 		}
+		s.Limiter.Succeeded(r)
 		next(w, r)
 	}
 }
@@ -333,7 +362,13 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if len(book.Cover) == 0 {
+	img, _, err := s.catalog.db.Cover(book.ID)
+	if err != nil && !errors.Is(err, library.ErrNotFound) {
+		s.fail(w, r, err)
+		return
+	}
+	// A book removed between the lookup and this read has no cover either.
+	if len(img) == 0 {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -341,10 +376,11 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 	// Covers are extracted at scan time and stored in the index already
 	// downscaled, so cover and thumbnail are the same bytes. Splitting them
 	// would mean a second decode per request to save a few kilobytes on a LAN.
-	w.Header().Set("Content-Type", "image/png")
+	// Named from the bytes, and only ever JPEG or PNG: see coverType.
+	w.Header().Set("Content-Type", coverType(img))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeContent(w, r, "cover.png", time.Unix(book.MTimeUnix, 0),
-		bytes.NewReader(book.Cover))
+	http.ServeContent(w, r, "", time.Unix(book.MTimeUnix, 0), bytes.NewReader(img))
 }
 
 // lookup resolves a content hash to a book.
@@ -415,4 +451,17 @@ func contentDisposition(b *library.Book) string {
 	}
 	name = library.SanitizeComponent(name) + extFor(b.Format)
 	return `attachment; filename*=UTF-8''` + url.PathEscape(name)
+}
+
+// coverType is the media type of a stored cover thumbnail: JPEG, or PNG in an
+// index written before thumbnails were JPEG. Only those two are ever named.
+// The thumbnails are shelf's own encodings, but the catalog answers anyone
+// under Funnel, and a sniffer that can also say text/html must never be what
+// labels bytes served from it.
+func coverType(cover []byte) string {
+	switch t := http.DetectContentType(cover); t {
+	case "image/jpeg", "image/png":
+		return t
+	}
+	return "application/octet-stream"
 }

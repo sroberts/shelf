@@ -605,7 +605,7 @@ func TestScanExtractsCovers(t *testing.T) {
 	writeEPUB(t, filepath.Join(root, "a.epub"), "Book A", "Author", "", 0)
 
 	db := openTestDB(t)
-	if _, err := db.Scan(context.Background(), root, ScanOptions{Covers: true}); err != nil {
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// The fixture has no cover; the scan must succeed anyway.
@@ -613,7 +613,7 @@ func TestScanExtractsCovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Cover != nil {
+	if b.HasCover() {
 		t.Errorf("expected no cover for a book without one")
 	}
 }
@@ -1065,5 +1065,75 @@ func TestPruneEmptyDirs(t *testing.T) {
 	// authorDir2 has otherBook, so it must still exist!
 	if _, err := os.Stat(authorDir2); err != nil {
 		t.Errorf("authorDir2 was incorrectly pruned: %v", err)
+	}
+}
+
+// os.Remove unlinks a symlink even when what it points at is full, so a
+// linked folder in the library must survive the prune after a delete.
+func TestPruneEmptyDirsLeavesALinkedFolder(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "library")
+	target := filepath.Join(dir, "elsewhere")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "Keep.epub"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "Linked")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	PruneEmptyDirs(root, filepath.Join(link, "Gone.epub"))
+	if _, err := os.Lstat(link); err != nil {
+		t.Errorf("the linked folder was removed: %v", err)
+	}
+}
+
+func TestInRoot(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "library")
+	outside := filepath.Join(dir, "elsewhere")
+	for _, d := range []string{filepath.Join(root, "Author"), outside, root + "2"} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linked := filepath.Join(root, "Linked")
+	symlinks := os.Symlink(outside, linked) == nil
+
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{filepath.Join(root, "Author", "Book.epub"), true},
+		{filepath.Join(root, "Book.epub"), true},
+		// Gone from disk, folder and all: nothing to remove, and the path
+		// still reads as inside.
+		{filepath.Join(root, "Gone", "Book.epub"), true},
+		{root, false},
+		{filepath.Join(outside, "Book.epub"), false},
+		{filepath.Join(root, "..", "elsewhere", "Book.epub"), false},
+		// A sibling that shares the root's name as a prefix is not inside.
+		{filepath.Join(root+"2", "Book.epub"), false},
+		{"library/Book.epub", false},
+		{"", false},
+	}
+	if symlinks {
+		cases = append(cases, struct {
+			path string
+			want bool
+		}{filepath.Join(linked, "Book.epub"), false})
+	}
+	for _, c := range cases {
+		if got := InRoot(root, c.path); got != c.want {
+			t.Errorf("InRoot(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+	if InRoot("", filepath.Join(root, "Book.epub")) {
+		t.Error("an unset root contains everything")
 	}
 }

@@ -369,7 +369,7 @@
     align-items: center;
     gap: 0.3rem;
     text-decoration: none;
-    margin-bottom: 1.5rem;
+    margin-bottom: var(--space-5);
   }
 
   .back:hover {
@@ -424,9 +424,9 @@
 
   .info {
     display: grid;
-    gap: 2.25rem;
+    gap: calc(var(--space) * 4.5);
     min-width: 0;
-    padding-top: 0.5rem;
+    padding-top: var(--space-2);
   }
 
   header {
@@ -488,14 +488,14 @@
   }
 
   .btn.large {
-    min-height: 2.75rem;
+    min-height: max(var(--control-h), 2.75rem);
     padding: 0.5rem 1.35rem;
-    font-size: 0.9375rem;
+    font-size: calc(var(--text-body) * 0.9375);
   }
 
   .label-h {
     font-size: var(--text-body);
-    font-weight: 650;
+    font-weight: var(--weight-strong);
     letter-spacing: -0.01em;
     margin-bottom: 0.75rem;
   }
@@ -526,7 +526,7 @@
 
   .pct-row strong {
     font-size: var(--text-title);
-    font-weight: 650;
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
   }
 
@@ -535,6 +535,8 @@
     padding-left: 0;
   }
 
+  /* Something to read, not interface: it keeps its own size and measure
+     under any theme, and takes only the theme's face. */
   .description p {
     font-size: 1.0625rem;
     line-height: 1.65;
@@ -598,7 +600,7 @@
   dt,
   dd {
     padding: 0.6rem 0;
-    border-bottom: 1px solid var(--hairline);
+    border-bottom: var(--rule-w) solid var(--hairline);
   }
 
   dt {
@@ -614,7 +616,7 @@
   .path {
     overflow-wrap: anywhere;
     font-family: var(--mono);
-    font-size: 0.8125rem;
+    font-size: var(--text-small);
   }
 
   .tags {
@@ -636,9 +638,9 @@
 
   .edit-body {
     overflow-y: auto;
-    padding: 1.5rem 1.5rem 0.5rem;
+    padding: var(--space-5) var(--space-5) var(--space-2);
     display: grid;
-    gap: 1rem;
+    gap: var(--space-4);
   }
 
   .two {
@@ -657,6 +659,6 @@
     display: flex;
     justify-content: flex-end;
     gap: 0.6rem;
-    padding: 1rem 1.5rem 1.5rem;
+    padding: var(--space-4) var(--space-5) var(--space-5);
   }
 </style>

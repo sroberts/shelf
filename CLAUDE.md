@@ -327,7 +327,12 @@ keeps its shutdown at 8s, inside the 10s before SIGKILL.
   `/.outpost/theme.css` ahead of shelf's CSS, and `tokens.css` reads every `--op-*` role with the
   Showroom as its fallback. Light and dark go through `light-dark()`, never a `prefers-color-scheme`
   block, so a theme fixed to dark on a light device stays dark. The primary button is `--primary`
-  (ink), not `--accent`, which only marks things.
+  (ink), not `--accent`, which only marks things. Sizes, spacing, borders, focus, motion and
+  icons read their `--op-*` tokens the same way; `web/test/outpost-theme.test.js` fails on a
+  `--op-*` read with no fallback, a fixed transition time or a fixed focus ring. Icon sizes differ
+  only under a theme (Lucide sets px attributes), so `theme.js` marks `<html data-outpost-theme>`
+  before mount. The top bar's portal link and sign-out come from `/.outpost/frame.json`
+  (`lib/frame.js`), fetched only when the theme is linked, so standalone shelf asks for nothing.
 - **Stores open before the port binds.** They open and migrate first, so a refused connection
   during startup grace is the only "not ready" signal needed. `--scan` runs after binding, in the
   background, because the index is a cache and serving it partly filled is correct.

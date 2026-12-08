@@ -111,9 +111,9 @@
 
 <style>
   .lede {
-    margin: 0.75rem 0 1.75rem;
+    margin: var(--space-3) 0 calc(var(--space) * 3.5);
     max-width: 42rem;
-    font-size: 1.0625rem;
+    font-size: var(--text-lede);
   }
 
   .who {
@@ -192,7 +192,7 @@
 
   .bar strong {
     color: var(--ink);
-    font-size: 0.9rem;
+    font-size: calc(var(--text-body) * 0.9);
     font-variant-numeric: tabular-nums;
   }
 </style>

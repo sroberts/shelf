@@ -18,3 +18,17 @@ export function followOutpostTheme(doc = document, win = window) {
   // and reading the ground again is right either way.
   win.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', update);
 }
+
+/** Whether the page carries the Outpost theme. internal/ui links it only
+ *  behind the gateway, so this is also whether the gateway is there. */
+export function themed(doc = document) {
+  return Boolean(doc.querySelector(`link[rel="stylesheet"][href="${THEME_CSS}"]`));
+}
+
+// Marks the root while the theme is linked, for the few rules that differ
+// only under a theme and have no single fallback value to give: icons, whose
+// Showroom sizes Lucide sets per icon as attributes (base.css). It runs
+// before the app mounts, so the first frame is already right.
+export function markOutpostTheme(doc = document) {
+  if (themed(doc)) doc.documentElement.setAttribute('data-outpost-theme', '');
+}

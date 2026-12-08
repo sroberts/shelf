@@ -134,17 +134,17 @@
     margin-bottom: 0.75rem;
     background: var(--tile);
     border-radius: var(--radius-tile);
-    transition: background 0.2s var(--ease-out);
+    transition: background var(--dur-move) var(--ease-out);
   }
 
   .book {
     display: block;
     width: 100%;
-    transition: transform 0.35s var(--ease-out);
+    transition: transform var(--dur-lift) var(--ease-out);
   }
 
   .book :global(.cover) {
-    transition: box-shadow 0.35s var(--ease-out);
+    transition: box-shadow var(--dur-lift) var(--ease-out);
   }
 
   /* Hover only where there is a pointer to hover with: on a touch screen a
@@ -168,8 +168,8 @@
   }
 
   .card:focus-visible .tile {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
+    outline: var(--focus-w) solid var(--focus);
+    outline-offset: var(--focus-off);
   }
 
   /* Keyboard focus gets the same lift as hover. */
@@ -183,7 +183,7 @@
 
   .card .title {
     font-weight: 600;
-    font-size: 0.9375rem;
+    font-size: var(--text-book);
     line-height: 1.3;
     letter-spacing: -0.01em;
     display: -webkit-box;
@@ -273,7 +273,7 @@
   .list li {
     display: flex;
     align-items: center;
-    border-bottom: 1px solid var(--hairline);
+    border-bottom: var(--rule-w) solid var(--hairline);
   }
 
   .line {
@@ -322,7 +322,7 @@
 
   .line .title {
     font-weight: 550;
-    font-size: 0.9375rem;
+    font-size: var(--text-book);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -19,6 +19,8 @@
     height: 0.6rem;
     border-radius: 50%;
     background: var(--accent);
+    /* Waiting is the one motion that repeats, and only while it lasts; it
+       stops under reduced motion (base.css). */
     animation: pulse 1s ease-in-out infinite alternate;
   }
 

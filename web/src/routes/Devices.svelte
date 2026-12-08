@@ -439,19 +439,19 @@
   }
 
   .lede {
-    margin: 0.5rem 0 1.5rem;
+    margin: var(--space-2) 0 var(--space-5);
     max-width: 44rem;
   }
 
   .mono {
     font-family: var(--mono);
-    font-size: 0.82rem;
+    font-size: calc(var(--text-body) * 0.82);
   }
 
   /* The add form: one column, labels over fields, help under the field it
      explains. Spacing inside a field is tight; between fields, generous. */
   .add {
-    margin-top: 2rem;
+    margin-top: var(--space-6);
     display: grid;
     gap: 0.35rem;
   }
@@ -462,7 +462,7 @@
 
   .add form {
     display: grid;
-    gap: 1.25rem;
+    gap: calc(var(--space) * 2.5);
     max-width: 28rem;
   }
 
@@ -472,7 +472,7 @@
   }
 
   .add label {
-    font-size: 0.875rem;
+    font-size: var(--text-meta);
     font-weight: 600;
     color: var(--ink);
   }
@@ -488,7 +488,7 @@
 
   .field-error {
     margin: 0;
-    font-size: 0.85rem;
+    font-size: calc(var(--text-body) * 0.85);
     font-weight: 550;
     color: var(--danger);
   }
@@ -547,8 +547,8 @@
 
   .badge {
     font-family: var(--sans);
-    font-size: 0.72rem;
-    font-weight: 650;
+    font-size: max(0.72rem, calc(var(--text-body) * 0.72));
+    font-weight: var(--weight-strong);
     letter-spacing: 0.02em;
     line-height: 1.5;
     color: var(--ink-2);
@@ -585,10 +585,10 @@
     align-items: center;
     gap: 0.35rem;
     width: fit-content;
-    min-height: 2rem;
+    min-height: var(--control-h-tight);
     cursor: pointer;
     list-style: none;
-    font-size: 0.9rem;
+    font-size: calc(var(--text-body) * 0.9);
     font-weight: 600;
     color: var(--ink-2);
   }
@@ -602,7 +602,7 @@
   }
 
   .plan summary :global(svg) {
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform var(--dur-move) var(--ease-out);
     transform: rotate(-90deg);
   }
 
@@ -611,7 +611,7 @@
   }
 
   .more summary :global(svg) {
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform var(--dur-move) var(--ease-out);
     transform: rotate(-90deg);
   }
 
@@ -642,7 +642,7 @@
   }
 
   .job {
-    border-top: 1px solid var(--hairline);
+    border-top: var(--rule-w) solid var(--hairline);
     padding-top: 1rem;
     display: grid;
     gap: 0.6rem;
@@ -690,12 +690,12 @@
 
   .icon-only {
     padding: 0.25rem;
-    min-width: 2rem;
+    min-width: var(--control-h-tight);
   }
 
   @media (pointer: coarse) {
     .icon-only {
-      min-width: 2.75rem;
+      min-width: max(var(--control-h-tight), 2.75rem);
     }
   }
 
@@ -706,8 +706,8 @@
 
   .state {
     justify-self: start;
-    font-size: 0.8rem;
-    font-weight: 650;
+    font-size: calc(var(--text-body) * 0.8);
+    font-weight: var(--weight-strong);
     padding: 0.1rem 0.6rem;
     border-radius: var(--radius-pill);
     background: var(--tile-2);
@@ -748,7 +748,7 @@
   .track div {
     height: 100%;
     background: var(--accent);
-    transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: width var(--dur-fill) var(--ease-out);
   }
 
   .plan {
@@ -760,9 +760,9 @@
     gap: 0.35rem;
     cursor: pointer;
     font-weight: 600;
-    font-size: 0.9rem;
+    font-size: calc(var(--text-body) * 0.9);
     color: var(--ink-2);
-    min-height: 2rem;
+    min-height: var(--control-h-tight);
     display: flex;
     align-items: center;
   }
@@ -775,7 +775,7 @@
     overflow-y: auto;
     display: grid;
     gap: 0.3rem;
-    font-size: 0.9rem;
+    font-size: calc(var(--text-body) * 0.9);
   }
 
   .ops li {
@@ -792,13 +792,13 @@
   }
 
   .size {
-    font-size: 0.82rem;
+    font-size: calc(var(--text-body) * 0.82);
     font-variant-numeric: tabular-nums;
   }
 
   .kind {
-    font-size: 0.8rem;
-    font-weight: 650;
+    font-size: calc(var(--text-body) * 0.8);
+    font-weight: var(--weight-strong);
     color: var(--muted);
   }
 
@@ -833,11 +833,11 @@
   }
 
   .history {
-    margin-top: 2.5rem;
+    margin-top: var(--space-7);
   }
 
   .history h2 {
-    font-size: 1.1rem;
+    font-size: calc(var(--text-body) * 1.1);
     margin-bottom: 0.6rem;
   }
 
@@ -845,7 +845,7 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    border-top: 1px solid var(--hairline);
+    border-top: var(--rule-w) solid var(--hairline);
   }
 
   /* Columns, so states, readers and times line up from row to row. */
@@ -855,7 +855,7 @@
     gap: 0.4rem 1rem;
     align-items: center;
     padding: 0.6rem 0.2rem;
-    border-bottom: 1px solid var(--hairline);
+    border-bottom: var(--rule-w) solid var(--hairline);
   }
 
   .h-when {

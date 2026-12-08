@@ -111,16 +111,16 @@
   }
 
   .lede {
-    margin: 0.75rem 0 2.25rem;
+    margin: var(--space-3) 0 calc(var(--space) * 4.5);
     max-width: 40rem;
-    font-size: 1.0625rem;
+    font-size: var(--text-lede);
   }
 
   .create {
     display: grid;
-    gap: 1rem;
+    gap: var(--space-4);
     max-width: 34rem;
-    margin-bottom: 2rem;
+    margin-bottom: var(--space-6);
   }
 
   fieldset {
@@ -141,7 +141,7 @@
     padding: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
-    gap: 0.75rem;
+    gap: var(--space-3);
   }
 
   .shelves a {
@@ -154,7 +154,7 @@
     border-radius: var(--radius-tile);
     color: inherit;
     text-decoration: none;
-    transition: background 0.15s var(--ease-out);
+    transition: background var(--dur-fast) var(--ease-out);
   }
 
   .shelves a:hover {

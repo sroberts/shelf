@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- PDF and XTC books get covers too. An XTC's cover is its first page, as on the reader's sleep screen. A PDF's is the picture filling its first page, as in scanned books and most ebook PDFs; a PDF that opens on typeset text, or on a landscape page, keeps the typeset stand-in. Books already in the library get theirs on the next scan.
+
 ## [0.5.0] - 2026-12-07
 
 ### Changed

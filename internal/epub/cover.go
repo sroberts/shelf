@@ -120,6 +120,13 @@ func (f *File) CoverThumbnailJPEG(width int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ThumbnailJPEG(img, width)
+}
+
+// ThumbnailJPEG downscales img to width, never upscaling, and encodes it the
+// way every cover in the index is stored. Covers of other formats go through
+// it too, so the index holds one kind of thumbnail.
+func ThumbnailJPEG(img image.Image, width int) ([]byte, error) {
 	if width <= 0 {
 		width = DefaultThumbnailWidth
 	}

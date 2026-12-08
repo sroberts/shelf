@@ -49,6 +49,11 @@ back the other way; the device is a dumb, path-stable target.
 - `internal/library` — SQLite index, scan, search, shelves, import, naming templates.
 - `internal/device` — HTTP client, discovery, WebSocket upload, firmware gating.
 - `internal/convert` — PDF to EPUB, compiled in, cached and quality-assessed.
+- `internal/cover` — covers for formats that do not declare one: an XTC's first page (layout read off
+  the firmware's `lib/Xtc`, read-only), and the picture filling a PDF's first page. Nothing renders a
+  PDF page, so a PDF opening on typeset text keeps the stand-in. It uses pdfcpu directly (already
+  compiled in through decant): read only the first page, never `ReadValidateAndOptimize`, which
+  walks the whole document; recover pdfcpu's panics; keep `model.ConfigPath = "disable"`.
 - `internal/kosync` — KOReader progress sync: document ids, store, and an embedded server.
 - `internal/opds` — the library published as an OPDS 1.2 catalog, served by `shelf serve`.
 - `internal/sync` — manifest, planner, executor.

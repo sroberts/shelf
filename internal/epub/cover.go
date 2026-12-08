@@ -120,11 +120,29 @@ func (f *File) CoverThumbnailJPEG(width int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ThumbnailJPEG(img, width)
+}
+
+// ThumbnailJPEG downscales img to width, never upscaling, and encodes it the
+// way every cover in the index is stored. Covers of other formats go through
+// it too, so the index holds one kind of thumbnail.
+func ThumbnailJPEG(img image.Image, width int) ([]byte, error) {
 	if width <= 0 {
 		width = DefaultThumbnailWidth
 	}
+	// The pixel limit allows a 300x166000 strip, which scales to a 256-wide
+	// thumbnail of 36 million pixels, flattened into a second copy before
+	// JPEG refuses it for passing 65535 rows. No cover is that shape.
+	if b := img.Bounds(); b.Dx() <= 0 || b.Dy() <= 0 ||
+		b.Dy() > maxCoverAspect*b.Dx() || b.Dx() > maxCoverAspect*b.Dy() {
+		return nil, fmt.Errorf("%w: a %dx%d image is not cover-shaped", ErrNoCover, b.Dx(), b.Dy())
+	}
 	return encodeJPEG(Thumbnail(img, width))
 }
+
+// maxCoverAspect is the most one side of a cover may exceed the other by.
+// It bounds a thumbnail at DefaultThumbnailWidth to 4096 rows.
+const maxCoverAspect = 16
 
 // Thumbnail scales img to the given width, preserving aspect ratio. Images
 // already narrower than width are returned unchanged.

@@ -373,3 +373,21 @@ func decodeJPEG(t *testing.T, data []byte) image.Image {
 	}
 	return img
 }
+
+// A strip within the pixel limit would otherwise scale to a thumbnail of tens
+// of millions of pixels, copied again to flatten it, before JPEG refuses it.
+func TestThumbnailRefusesStripsThatAreNotCovers(t *testing.T) {
+	for _, r := range []image.Rectangle{
+		image.Rect(0, 0, 300, 5_000),
+		image.Rect(0, 0, 1, 50_000),
+		image.Rect(0, 0, 5_000, 300),
+	} {
+		_, err := ThumbnailJPEG(image.NewGray(r), DefaultThumbnailWidth)
+		if !errors.Is(err, ErrNoCover) {
+			t.Errorf("%v: err = %v, want ErrNoCover", r, err)
+		}
+	}
+	if _, err := ThumbnailJPEG(image.NewGray(image.Rect(0, 0, 600, 900)), DefaultThumbnailWidth); err != nil {
+		t.Errorf("an ordinary cover: %v", err)
+	}
+}

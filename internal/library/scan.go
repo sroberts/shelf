@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/sroberts/shelf/internal/cover"
 	"github.com/sroberts/shelf/internal/epub"
 	"github.com/sroberts/shelf/internal/kosync"
 )
@@ -60,7 +62,8 @@ type ScanResult struct {
 	Removed   int
 	Skipped   int
 	// Covers counts unchanged books whose cover was filled in because they
-	// were indexed before shelf extracted covers by default.
+	// were indexed without one: before shelf extracted covers by default,
+	// or by a scan with NoCovers.
 	Covers int
 	Errors []ScanError
 }
@@ -154,8 +157,8 @@ func (db *DB) Scan(ctx context.Context, root string, opts ScanOptions) (*ScanRes
 			// A book indexed without covers has never been looked at for
 			// one. Look once; the result, even "none", is stored, so this
 			// costs nothing on the next scan.
-			if !opts.NoCovers && !prev.CoverChecked && format == FormatEPUB {
-				if filled, err := db.fillCover(prev.ID, path); err != nil {
+			if !opts.NoCovers && !prev.CoverChecked && hasCovers(format) {
+				if filled, err := db.fillCover(prev.ID, path, format); err != nil {
 					res.Errors = append(res.Errors, ScanError{Path: path, Err: err})
 					report(path, ActionFailed, err)
 				} else if filled {
@@ -277,6 +280,9 @@ func indexFile(osPath, canonical string, size, mtime int64, format Format, cover
 		}
 	} else {
 		b.Title = titleFromFilename(osPath)
+		if covers {
+			b.Cover = extractCover(osPath, format)
+		}
 	}
 
 	if b.Title == "" {
@@ -331,18 +337,51 @@ func coverThumbnail(f *epub.File) []byte {
 	return thumb
 }
 
-// fillCover extracts the cover of an already indexed EPUB and stores it,
-// reporting whether one was found.
-func (db *DB) fillCover(id int64, osPath string) (bool, error) {
-	f, err := epub.Open(osPath)
-	if err != nil {
-		// Unreadable now, and its metadata was already indexed by filename.
-		// Record the look so it is not retried on every scan.
-		_, uerr := db.sql.Exec(`UPDATE books SET cover_blob = X'' WHERE id = ?`, id)
-		return false, uerr
+// hasCovers reports whether a format can carry a cover. TXT cannot, and
+// keeps its typeset stand-in.
+func hasCovers(f Format) bool {
+	return f == FormatEPUB || f == FormatPDF || f == FormatXTC
+}
+
+// extractCover is the cover of the file at osPath as stored in the index: a
+// JPEG thumbnail, an empty slice when the file has none (or it cannot be
+// read), or nil for a format with no cover to look for.
+func extractCover(osPath string, format Format) []byte {
+	var img image.Image
+	var err error
+	switch format {
+	case FormatEPUB:
+		f, err := epub.Open(osPath)
+		if err != nil {
+			return []byte{}
+		}
+		defer f.Close()
+		return coverThumbnail(f)
+	case FormatPDF:
+		img, err = cover.PDF(osPath)
+	case FormatXTC:
+		img, err = cover.XTC(osPath)
+	default:
+		return nil
 	}
-	defer f.Close()
-	thumb := coverThumbnail(f)
+	if err != nil {
+		return []byte{}
+	}
+	thumb, err := epub.ThumbnailJPEG(img, epub.DefaultThumbnailWidth)
+	if err != nil {
+		return []byte{}
+	}
+	return thumb
+}
+
+// fillCover extracts the cover of an already indexed book and stores it,
+// reporting whether one was found. An unreadable file stores "none" too, so
+// it is not retried on every scan.
+func (db *DB) fillCover(id int64, osPath string, format Format) (bool, error) {
+	thumb := extractCover(osPath, format)
+	if thumb == nil {
+		return false, nil
+	}
 	if _, err := db.sql.Exec(`UPDATE books SET cover_blob = ? WHERE id = ?`, thumb, id); err != nil {
 		return false, fmt.Errorf("store cover: %w", err)
 	}

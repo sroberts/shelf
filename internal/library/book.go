@@ -132,8 +132,13 @@ func upsertTx(tx *sql.Tx, b *Book) error {
 
 	// A nil cover means "not looked for" (a scan with NoCovers, or a format
 	// with no cover to extract), so it keeps whatever cover is stored rather
-	// than erasing it. A book that was looked at and has none carries an
-	// empty blob, which is not NULL and so does replace it.
+	// than erasing it, but only while the bytes are the same. A file whose
+	// content changed may have a new cover, and keeping the old one would
+	// also mark it checked, so no later scan would ever look again; it goes
+	// back to NULL instead, which the next scan with covers fills in. A book
+	// that was looked at and has none carries an empty blob, which is not
+	// NULL and so does replace it. (SQLite evaluates every SET expression
+	// against the row as it was, so books.sha256 is the old hash.)
 	const q = `
 INSERT INTO books (sha256, doc_id, path, size, mtime_unix, format, title, author_sort, authors,
                    series, series_index, language, publisher, pubdate, identifiers,
@@ -144,7 +149,9 @@ ON CONFLICT(path) DO UPDATE SET
   format=excluded.format, title=excluded.title, author_sort=excluded.author_sort,
   authors=excluded.authors, series=excluded.series, series_index=excluded.series_index,
   language=excluded.language, publisher=excluded.publisher, pubdate=excluded.pubdate,
-  identifiers=excluded.identifiers, cover_blob=COALESCE(excluded.cover_blob, books.cover_blob),
+  identifiers=excluded.identifiers,
+  cover_blob=CASE WHEN excluded.cover_blob IS NOT NULL THEN excluded.cover_blob
+                  WHEN excluded.sha256 = books.sha256 THEN books.cover_blob END,
   meta_json=excluded.meta_json, tags_flat=excluded.tags_flat
 RETURNING id`
 

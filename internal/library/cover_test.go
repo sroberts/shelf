@@ -199,3 +199,43 @@ func TestScanFillsCoversForBooksIndexedWithout(t *testing.T) {
 		}
 	}
 }
+
+// A rescan without covers keeps a stored cover only while the file's bytes
+// are the same. One whose content changed may have a new cover; keeping the
+// old one would also mark it checked, so it would never be looked at again.
+func TestRescanWithoutCoversOfAChangedFileForgetsTheCover(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "a.epub")
+	writeEPUB(t, p, "A", "Author", "", 0)
+	addCover(t, p)
+
+	db := openTestDB(t)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	writeEPUB(t, p, "A changed", "Author", "", 0)
+	addCover(t, p)
+	touch(t, p)
+	if _, err := db.Scan(context.Background(), root, ScanOptions{NoCovers: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := db.ByPath(p); len(b.Cover) != 0 {
+		t.Error("the file changed, but the index kept the old file's cover")
+	}
+	snap, _ := db.Snapshot()
+	if snap[NormalizePath(p)].CoverChecked {
+		t.Fatal("a changed file not looked at for a cover is recorded as checked")
+	}
+
+	// Unchanged since, so this is the backfill path, not a re-index.
+	res, err := db.Scan(context.Background(), root, ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Covers != 1 {
+		t.Errorf("covers = %d, want the next scan with covers to look again", res.Covers)
+	}
+	if b, _ := db.ByPath(p); len(b.Cover) == 0 {
+		t.Error("the next scan with covers stored no cover")
+	}
+}

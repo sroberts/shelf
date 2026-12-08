@@ -500,7 +500,11 @@ first written, which pushed packaging to M7; it was never dropped.
 1. **Firmware API drift.** CrossPoint is under heavy development (1,000+ commits, active PR queue). Pin a tested version in `compat.go`, gate on the `version` string, and fail loudly on unknown majors rather than guessing.
 2. **Dotfile marker readability.** Verify on hardware whether `/.shelf/` is downloadable when `showHiddenFiles` is enabled. Default to the visible `/shelf/` folder until proven otherwise.
 3. **No device-side hashing.** Verification requires downloading the file back. Accept size-based detection as the default and make `--verify` opt-in.
-4. **`.xtc`/`.xtch` is undocumented here.** Treat it as an opaque passthrough format: index it, sync it, never parse or generate it.
+4. **`.xtc`/`.xtch` is undocumented here.** Treat it as an opaque passthrough format: index it, sync it, never generate or rewrite it.
+   **Narrowed for covers.** `internal/cover` reads the header, the first page table entry and that
+   page's bitmap, the same three things the firmware reads to draw an XTC's cover, with the layout
+   taken from the firmware's `lib/Xtc` parser. Nothing else in an XTC is parsed, and the file is
+   still synced byte for byte.
 5. **Panel dimensions for X3 and X4** are not in the docs reviewed. Read them off the hardware and put them in the profile config table rather than hardcoding a guess.
    **Answered for X4; closed as unmeasurable for X3.** X4 is 480x800, taken from the CrossPoint
    firmware by way of `decant`'s crosspoint profile, and is in `x4-v1`. X3 cannot be measured here —

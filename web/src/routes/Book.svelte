@@ -5,7 +5,7 @@
   import { session, feature, toast, refreshStats } from '../lib/session.svelte.js';
   import { authors, seriesLabel, bytes, year, percent, relativeTime, dateLabel, genreLabel, splitList } from '../lib/format.js';
   import { shelfPath } from '../lib/routes.js';
-  import { navigate } from '../lib/router.svelte.js';
+  import { navigate, canGoBack } from '../lib/router.svelte.js';
   import { writeLibraryParams } from '../lib/query.js';
   import Cover from '../components/Cover.svelte';
   import ProgressBar from '../components/ProgressBar.svelte';
@@ -97,12 +97,17 @@
       );
     } catch (err) {
       // Gone already (another tab, the CLI, a scan): the outcome asked for.
-      // Anything else throws into the dialog, which shows it.
+      // Anything else throws into the dialog, which shows it. A 409 is a
+      // refusal that asking again would repeat, so the dialog offers Close.
+      if (err.status === 409) err.final = true;
       if (err.status !== 404) throw err;
       toast(`${title} was already deleted.`);
     }
     refreshStats();
-    navigate('/', { replace: true });
+    // Back to the view this page was opened from, filters and all, as the
+    // page's own back link does; the library when there is none.
+    if (canGoBack()) history.back();
+    else navigate('/', { replace: true });
   }
 
   async function startEdit() {
@@ -188,7 +193,7 @@
   const idLabel = (scheme) => knownIds[scheme] || 'Identifier';
 </script>
 
-<a class="back muted small" href="/" onclick={(e) => { if (history.length > 1) { e.preventDefault(); history.back(); } }}>
+<a class="back muted small" href="/" onclick={(e) => { if (canGoBack()) { e.preventDefault(); history.back(); } }}>
   <ArrowLeft size={16} /> Library
 </a>
 
@@ -224,8 +229,15 @@
         {#if canEdit}
           <button class="btn large" onclick={startEdit}><Pencil size={16} /> Edit details</button>
         {/if}
-        <button class="btn large ghost danger-text" onclick={() => (confirmDelete = true)}><Trash2 size={16} /> Delete book</button>
+        {#if book.in_library !== false}
+          <button class="btn large ghost danger-text" onclick={() => (confirmDelete = true)}><Trash2 size={16} /> Delete book</button>
+        {/if}
       </div>
+      {#if book.in_library === false}
+        <!-- The server refuses these; say so up front rather than offer a
+             button that can only fail. -->
+        <p class="muted small outside">This file is outside the library folder, so it can’t be deleted here. Run <code>shelf rm id:{book.id}</code> on the server.</p>
+      {/if}
 
       {#if feature('progress') || reading}
         <section class="panel reading" aria-labelledby="reading-h">
@@ -468,6 +480,11 @@
     display: flex;
     gap: 0.6rem;
     flex-wrap: wrap;
+  }
+
+  .outside {
+    margin: 0;
+    max-width: 52ch;
   }
 
   .btn.large {

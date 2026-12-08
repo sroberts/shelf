@@ -681,3 +681,26 @@ func TestMCPDeleteBookOnlyDeletesOnAnExplicitFalse(t *testing.T) {
 		}
 	}
 }
+
+// The book page decides whether to offer Delete from in_library, so it must
+// be false exactly where the delete would be refused.
+func TestBookSaysWhetherItIsInTheLibrary(t *testing.T) {
+	f := newRealFixture(t)
+	elsewhere := filepath.Join(filepath.Dir(f.root), "Downloads")
+	writeEPUB(t, filepath.Join(elsewhere, "Tehanu.epub"), "Tehanu", "Ursula K. Le Guin")
+	if _, err := f.db.Scan(context.Background(), elsewhere, library.ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for title, want := range map[string]bool{"A Wizard of Earthsea": true, "Tehanu": false} {
+		var got Book
+		f.getJSON(t, fmt.Sprintf("/v1/books/%d", f.book(t, title).ID), &got)
+		if got.InLibrary == nil || *got.InLibrary != want {
+			t.Errorf("%s: in_library = %v, want %v", title, got.InLibrary, want)
+		}
+	}
+	// Listings leave it out rather than resolve every book's path.
+	resp, body := f.do(t, "GET", "/v1/books", "", "")
+	if resp.StatusCode != 200 || strings.Contains(string(body), "in_library") {
+		t.Errorf("listing: %d, has in_library: %v", resp.StatusCode, strings.Contains(string(body), "in_library"))
+	}
+}

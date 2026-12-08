@@ -7,7 +7,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- Books can be deleted from the web UI (Delete book on the book's page, behind a confirmation that names its reading position), the REST API (`DELETE /v1/books/{id}`) and MCP (`delete_book`, which only names the book unless called with `dry_run: false`). As with `shelf rm`, the file is removed from disk, the book leaves every manual shelf, and a copy already on a reader stays until a sync with prune. A book indexed from outside the library folder is refused; `shelf rm` still removes it.
+- PDFs get covers too, when their first page is a full-page picture with no text on it, as in a scanned book or an ebook exported to PDF. shelf has no PDF renderer, so a PDF whose first page is typeset text keeps the title stand-in. PDFs already in the library get their covers on the next scan, once.
+
+### Changed
+- Book lists no longer read cover images from the index, so `shelf ls`, search, the web UI and OPDS list books as fast as they did before covers were extracted by default. The TUI's detail panel loads the cover of the book under the cursor in the background.
+
+## [0.5.0] - 2026-12-07
+
+### Changed
+- Book covers are extracted whenever a book is indexed: by `shelf scan`, `shelf serve --scan`, uploads, mail import, `shelf import`, the TUI and a metadata edit. Most books used to show the typeset title stand-in because only `shelf scan --covers` extracted them. A library indexed before this gets its covers on its next scan, once; `shelf serve --scan` does it in the background at startup. `shelf scan --no-covers` skips them for a faster first scan, and `--covers` is still accepted.
+- Cover thumbnails in the index are JPEG rather than PNG, about a sixth of the size, so covers for a whole library stay small. Covers stored as PNG by an earlier `shelf scan --covers` are still served, with their own type.
+
+### Fixed
+- Editing a book's metadata, or any rescan that skipped covers, no longer erases a cover already in the index.
+
+## [0.4.1] - 2026-12-07
+
+### Fixed
+- Book titles in the web UI's grid are no longer cut off by the author line in Safari and every iPad browser. WebKit sized the title too short, so only the top of each title showed.
+
+## [0.4.0] - 2026-12-07
+
+### Added
+- Books can be deleted from the web UI (Delete book on the book's page, behind a confirmation that names its reading position), the REST API (`DELETE /v1/books/{id}`) and MCP (`delete_book`, which only names the book unless called with `dry_run: false`). As with `shelf rm`, the file is removed from disk, the book leaves every manual shelf, and a copy already on a reader stays until a sync with prune. A book indexed from outside the library folder is refused; `shelf rm` still removes it, and its page says so in place of the button (`GET /v1/books/{id}` reports `in_library`).
 
 ### Fixed
 - Web UI confirmation dialogs announce their own title to screen readers. Pages with more than one (Readers, a book's page) named every dialog after the first, so deleting a reader account was announced as a different question. While a confirmed action runs, its dialog now says so and cannot be dismissed.

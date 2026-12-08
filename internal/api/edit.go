@@ -379,7 +379,7 @@ func (s *Service) DeleteBook(id int64, caller string) (*Deleted, error) {
 	// row holds. Only a book inside the library root goes from here; anything
 	// else is the local operator's to remove with `shelf rm`.
 	if !library.InRoot(s.LibraryRoot, b.Path) {
-		return nil, fmt.Errorf("%w: this book's file is outside the library folder, so it can't be deleted from here. Run “shelf rm id:%d” on the server instead.", ErrConflict, id)
+		return nil, fmt.Errorf("%w: this book’s file is outside the library folder, so it can’t be deleted from here. Run “shelf rm id:%d” on the server instead.", ErrConflict, id)
 	}
 	_, byDoc := s.progressFor("", caller)
 	out := s.convertOne(b, byDoc)

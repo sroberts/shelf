@@ -130,6 +130,10 @@ func upsertTx(tx *sql.Tx, b *Book) error {
 	tags := dedupeSorted(b.Tags)
 	b.Tags = tags
 
+	// A nil cover means "not looked for" (a scan with NoCovers, or a format
+	// with no cover to extract), so it keeps whatever cover is stored rather
+	// than erasing it. A book that was looked at and has none carries an
+	// empty blob, which is not NULL and so does replace it.
 	const q = `
 INSERT INTO books (sha256, doc_id, path, size, mtime_unix, format, title, author_sort, authors,
                    series, series_index, language, publisher, pubdate, identifiers,
@@ -140,7 +144,7 @@ ON CONFLICT(path) DO UPDATE SET
   format=excluded.format, title=excluded.title, author_sort=excluded.author_sort,
   authors=excluded.authors, series=excluded.series, series_index=excluded.series_index,
   language=excluded.language, publisher=excluded.publisher, pubdate=excluded.pubdate,
-  identifiers=excluded.identifiers, cover_blob=excluded.cover_blob,
+  identifiers=excluded.identifiers, cover_blob=COALESCE(excluded.cover_blob, books.cover_blob),
   meta_json=excluded.meta_json, tags_flat=excluded.tags_flat
 RETURNING id`
 
@@ -238,12 +242,15 @@ type PathState struct {
 	Size      int64
 	MTimeUnix int64
 	SHA256    string
+	// CoverChecked is true once a scan has looked for the book's cover,
+	// whether or not it found one.
+	CoverChecked bool
 }
 
 // Snapshot loads the stat-level state of every indexed book. Scanning compares
 // against this in memory rather than issuing a query per file.
 func (db *DB) Snapshot() (PathIndex, error) {
-	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256 FROM books`)
+	rows, err := db.sql.Query(`SELECT id, path, size, mtime_unix, sha256, cover_blob IS NOT NULL FROM books`)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot index: %w", err)
 	}
@@ -253,7 +260,7 @@ func (db *DB) Snapshot() (PathIndex, error) {
 	for rows.Next() {
 		var path string
 		var st PathState
-		if err := rows.Scan(&st.ID, &path, &st.Size, &st.MTimeUnix, &st.SHA256); err != nil {
+		if err := rows.Scan(&st.ID, &path, &st.Size, &st.MTimeUnix, &st.SHA256, &st.CoverChecked); err != nil {
 			return nil, err
 		}
 		out[path] = st

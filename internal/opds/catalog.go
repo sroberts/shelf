@@ -355,9 +355,10 @@ func (c *Catalog) bookEntry(b *library.Book) Entry {
 	})
 
 	if len(b.Cover) > 0 {
+		typ := coverType(b.Cover)
 		e.Links = append(e.Links,
-			Link{Rel: RelImage, Type: "image/png", Href: coverPrefix + b.SHA256},
-			Link{Rel: RelThumbnail, Type: "image/png", Href: thumbPrefix + b.SHA256},
+			Link{Rel: RelImage, Type: typ, Href: coverPrefix + b.SHA256},
+			Link{Rel: RelThumbnail, Type: typ, Href: thumbPrefix + b.SHA256},
 		)
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -247,11 +248,11 @@ func TestCover(t *testing.T) {
 		}
 		defer f.Close()
 
-		data, err := f.CoverThumbnailPNG(DefaultThumbnailWidth)
+		data, err := f.CoverThumbnailJPEG(DefaultThumbnailWidth)
 		if err != nil {
 			t.Fatal(err)
 		}
-		img := decodePNG(t, data)
+		img := decodeJPEG(t, data)
 		if got := img.Bounds().Dx(); got != 256 {
 			t.Errorf("thumbnail width = %d, want 256", got)
 		}
@@ -270,12 +271,34 @@ func TestCover(t *testing.T) {
 		f := openBytes(t, small)
 		defer f.Close()
 
-		data, err := f.CoverThumbnailPNG(256)
+		data, err := f.CoverThumbnailJPEG(256)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := decodePNG(t, data).Bounds().Dx(); got != 80 {
+		if got := decodeJPEG(t, data).Bounds().Dx(); got != 80 {
 			t.Errorf("width = %d, want the original 80 (no upscaling)", got)
+		}
+	})
+
+	t.Run("transparent areas become white, not black", func(t *testing.T) {
+		clear := image.NewNRGBA(image.Rect(0, 0, 40, 60))
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, clear); err != nil {
+			t.Fatal(err)
+		}
+		f := openBytes(t, newBuilder().
+			addString(containerPath, containerXML).
+			addString("OEBPS/content.opf", epub3OPF).
+			add("OEBPS/images/cover.png", buf.Bytes()))
+		defer f.Close()
+
+		data, err := f.CoverThumbnailJPEG(256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, g, b, _ := decodeJPEG(t, data).At(20, 30).RGBA()
+		if r>>8 < 250 || g>>8 < 250 || b>>8 < 250 {
+			t.Errorf("transparent pixel = (%d,%d,%d), want white", r>>8, g>>8, b>>8)
 		}
 	})
 
@@ -342,9 +365,9 @@ func openBytes(t *testing.T, b *builder) *File {
 	return f
 }
 
-func decodePNG(t *testing.T, data []byte) image.Image {
+func decodeJPEG(t *testing.T, data []byte) image.Image {
 	t.Helper()
-	img, err := png.Decode(bytes.NewReader(data))
+	img, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("decode thumbnail: %v", err)
 	}

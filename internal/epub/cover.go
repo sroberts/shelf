@@ -10,7 +10,8 @@ import (
 
 	"golang.org/x/image/draw"
 
-	"image/png"
+	"image/color"
+	"image/jpeg"
 
 	// Decoders for the other formats that appear as EPUB cover art.
 	_ "image/gif"
@@ -106,9 +107,15 @@ func (f *File) CoverImage() (image.Image, error) {
 	return img, nil
 }
 
-// CoverThumbnailPNG returns the cover downscaled to width, encoded as PNG. It
-// never upscales: a cover smaller than the target is returned at its own size.
-func (f *File) CoverThumbnailPNG(width int) ([]byte, error) {
+// CoverThumbnailJPEG returns the cover downscaled to width, encoded as JPEG.
+// It never upscales: a cover smaller than the target is returned at its own
+// size.
+//
+// JPEG, not PNG: cover art is photographic, and a 256-pixel PNG of it came to
+// about 150 KB, ten times the JPEG. Every book's thumbnail lives in the index,
+// so on a library of a few hundred books that was the difference between a
+// 10 MB and a 100 MB index.
+func (f *File) CoverThumbnailJPEG(width int) ([]byte, error) {
 	img, err := f.CoverImage()
 	if err != nil {
 		return nil, err
@@ -116,7 +123,7 @@ func (f *File) CoverThumbnailPNG(width int) ([]byte, error) {
 	if width <= 0 {
 		width = DefaultThumbnailWidth
 	}
-	return encodePNG(Thumbnail(img, width))
+	return encodeJPEG(Thumbnail(img, width))
 }
 
 // Thumbnail scales img to the given width, preserving aspect ratio. Images
@@ -139,12 +146,20 @@ func Thumbnail(img image.Image, width int) image.Image {
 	return dst
 }
 
-// encodePNG encodes an image as PNG with maximum compression, since thumbnails
-// are written once into the index and read many times.
-func encodePNG(img image.Image) ([]byte, error) {
+// thumbnailQuality is high enough that type on a cover stays crisp at
+// thumbnail size.
+const thumbnailQuality = 82
+
+// encodeJPEG flattens img onto white and encodes it as JPEG. JPEG has no
+// alpha, and encoding a transparent cover as it is turns its clear areas black.
+func encodeJPEG(img image.Image) ([]byte, error) {
+	b := img.Bounds()
+	flat := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(flat, flat.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.Draw(flat, flat.Bounds(), img, b.Min, draw.Over)
+
 	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	if err := enc.Encode(&buf, img); err != nil {
+	if err := jpeg.Encode(&buf, flat, &jpeg.Options{Quality: thumbnailQuality}); err != nil {
 		return nil, fmt.Errorf("encode cover thumbnail: %w", err)
 	}
 	return buf.Bytes(), nil

@@ -179,7 +179,7 @@ Generated passwords are four groups of four lowercase letters and digits, such a
 ## Commands
 
 ```
-shelf scan [--deep] [--covers]          Index the library directory
+shelf scan [--deep] [--no-covers]       Index the library directory
 shelf ls [QUERY] [--json] [--sort KEY]  List and search books (--genre G to filter)
 shelf tags [--json]                     List tags with book counts
 shelf genres [--json]                   List AI-assigned genres with book counts

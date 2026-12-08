@@ -21,11 +21,14 @@ import (
 var cmdScan = &command{
 	name:    "scan",
 	summary: "index the library directory",
-	usage:   "scan [--deep] [--covers] [--quiet] [PATH]",
+	usage:   "scan [--deep] [--no-covers] [--quiet] [PATH]",
 	run: func(ctx context.Context, a *app, args []string) error {
 		fs := newFlagSet("scan")
 		deep := fs.Bool("deep", false, "rehash and re-read metadata for every file")
-		covers := fs.Bool("covers", false, "extract cover thumbnails into the index")
+		noCovers := fs.Bool("no-covers", false, "skip extracting cover thumbnails (a faster first scan)")
+		// Covers are extracted by default now. The flag is still accepted so
+		// scripts written for the old opt-in keep running.
+		fs.Bool("covers", true, "extract cover thumbnails (the default)")
 		quiet := fs.Bool("quiet", false, "print only the summary")
 		if err := parseFlags(fs, args); err != nil {
 			return err
@@ -45,7 +48,7 @@ var cmdScan = &command{
 			return err
 		}
 
-		opts := library.ScanOptions{Deep: *deep, Covers: *covers}
+		opts := library.ScanOptions{Deep: *deep, NoCovers: *noCovers}
 		if !*quiet {
 			opts.Progress = func(p library.ScanProgress) {
 				switch p.Action {
@@ -64,6 +67,9 @@ var cmdScan = &command{
 
 		fmt.Printf("\n%s: %d added, %d updated, %d unchanged, %d removed, %d skipped\n",
 			root, res.Added, res.Updated, res.Unchanged, res.Removed, res.Skipped)
+		if res.Covers > 0 {
+			fmt.Printf("%d cover(s) added to books indexed before covers were extracted by default\n", res.Covers)
+		}
 
 		if n := len(res.Errors); n > 0 {
 			fmt.Fprintf(os.Stderr, "%d file(s) could not be indexed\n", n)

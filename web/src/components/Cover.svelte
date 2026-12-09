@@ -9,9 +9,10 @@
   let { book, eager = false } = $props();
 
   let failed = $state(false);
-  // Until the image arrives the cover is an empty, book-shaped slot with a
-  // slow sheen, so a page of covers still loading reads as loading rather
-  // than as books without covers.
+  // Until the image arrives the cover is an empty, book-shaped slot in a
+  // flat neutral tone, so a page of covers still loading reads as loading
+  // rather than as books without covers. It holds still: motion never loops
+  // (spec §18), so the only movement is the image fading in once on load.
   let loaded = $state(false);
   // A real cover keeps its own shape: a PDF scan or an XTC page (3:5) is not
   // a 2:3 paperback, and cropping it to one cuts off part of the cover. The
@@ -89,34 +90,16 @@
 
   /* Neutral rather than the stand-in's colour: the slot will hold a picture,
      and flashing a typeset cover first would show a different book. The
-     sheen starts late so a cover that arrives quickly never flickers. */
+     slot is flat and still, with the cover's shape, shadow and spine, so it
+     reads as a book on its way rather than a book without a cover; the image
+     then fades in once over --dur-enter (instant under reduced motion or a
+     theme's 0ms durations). */
   .cover.loading {
     background: var(--tile-2);
   }
 
   .cover.loading img {
     opacity: 0;
-  }
-
-  .cover.loading::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      100deg,
-      transparent 30%,
-      light-dark(rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.07)) 50%,
-      transparent 70%
-    );
-    transform: translateX(-100%);
-    animation: sheen 1.6s 0.3s var(--ease-out) infinite;
-    pointer-events: none;
-  }
-
-  @keyframes sheen {
-    to {
-      transform: translateX(100%);
-    }
   }
 
   .plate {

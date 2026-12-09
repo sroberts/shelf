@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
 ### Added
 - A reader in the web UI. **Read** on a book page opens EPUB, TXT and XTC books in the browser, paged, with a table of contents, search inside the book, text size, font, spacing, margins and light, sepia or dark pages. Your place syncs with the e-reader through the same progress sync the reader uses: open a book on the web and it starts where you left off on the reader, with a **Go back** to the web's own place, and the reader picks up where you stopped on the web.
 - Highlights and notes in the web reader, kept in shelf (the reader's sync does not carry them), and a **Define** for a selected word from the offline dictionary.

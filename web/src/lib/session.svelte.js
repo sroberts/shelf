@@ -44,11 +44,15 @@ export function feature(name) {
 export const toasts = $state({ items: [] });
 let nextToast = 1;
 
-/** Shows a short message; errors stay until dismissed. */
-export function toast(message, kind = 'info') {
+/**
+ * Shows a short message; errors stay until dismissed. An action ({label,
+ * run}) adds a button such as Undo, and keeps the message up longer so there
+ * is time to reach it. Running the action dismisses the message.
+ */
+export function toast(message, kind = 'info', action = null) {
   const id = nextToast++;
-  toasts.items.push({ id, message, kind });
-  if (kind !== 'error') setTimeout(() => dismiss(id), 4000);
+  toasts.items.push({ id, message, kind, action });
+  if (kind !== 'error') setTimeout(() => dismiss(id), action ? 8000 : 4000);
 }
 
 export function dismiss(id) {

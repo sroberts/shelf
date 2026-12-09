@@ -39,6 +39,8 @@ test('authors', () => {
   assert.equal(authors(['A']), 'A');
   assert.equal(authors(['A', 'B']), 'A and B');
   assert.equal(authors(['A', 'B', 'C']), 'A, B and C');
+  assert.equal(authors([], ''), '');
+  assert.equal(authors(['A'], ''), 'A');
 });
 
 test('seriesLabel', () => {

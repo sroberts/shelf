@@ -132,6 +132,10 @@ func TestCoverIsCachedOnlyUnderItsHash(t *testing.T) {
 	_, body := f.do(t, "GET", fmt.Sprintf("/v1/books/%d", id), "", "")
 	var b Book
 	json.Unmarshal(body, &b)
+	// The cover is 60x90; whatever the thumbnail's size, its shape is 2:3.
+	if b.CoverWidth == 0 || b.CoverWidth*3 != b.CoverHeight*2 {
+		t.Errorf("cover size %dx%d, want a 2:3 size", b.CoverWidth, b.CoverHeight)
+	}
 
 	for _, c := range []struct{ query, want string }{
 		{"?v=" + b.SHA256[:12], "private, max-age=31536000, immutable"},

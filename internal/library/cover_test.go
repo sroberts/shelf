@@ -497,3 +497,90 @@ func TestRescanWithoutCoversOfAChangedFileForgetsTheCover(t *testing.T) {
 		t.Error("the next scan with covers stored no cover")
 	}
 }
+
+func TestCoverSizeIsStoredAndRead(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 30, 50))); err != nil {
+		t.Fatal(err)
+	}
+	db := openTestDB(t)
+	covered := &Book{SHA256: "ab", Path: "/lib/a.epub", Format: FormatEPUB, Title: "A", Cover: buf.Bytes()}
+	bare := &Book{SHA256: "cd", Path: "/lib/b.epub", Format: FormatEPUB, Title: "B", Cover: []byte{}}
+	for _, b := range []*Book{covered, bare} {
+		if err := db.Upsert(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := db.ByID(covered.ID); got.CoverWidth != 30 || got.CoverHeight != 50 {
+		t.Errorf("covered: %dx%d, want 30x50", got.CoverWidth, got.CoverHeight)
+	}
+	if got, _ := db.ByID(bare.ID); got.CoverWidth != 0 || got.CoverHeight != 0 {
+		t.Errorf("coverless: %dx%d, want 0x0", got.CoverWidth, got.CoverHeight)
+	}
+	// A rescan that skipped covers keeps the size with the cover.
+	again := *covered
+	again.Cover = nil
+	if err := db.Upsert(&again); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.ByID(covered.ID); got.CoverWidth != 30 {
+		t.Errorf("after a rescan without covers: width %d, want 30", got.CoverWidth)
+	}
+}
+
+// Version 2 indexes predate the cover size. Opening one migrates it in place
+// rather than rebuilding it: a rebuild would empty shelf_members until the
+// next scan (issue 57) and re-read every cover.
+func TestVersion2IndexIsMigratedInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 64))); err != nil {
+		t.Fatal(err)
+	}
+	b := &Book{SHA256: "ab", Path: "/lib/a.epub", Format: FormatEPUB, Title: "A", Cover: buf.Bytes()}
+	if err := db.Upsert(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateShelf(Shelf{Name: "Keep", Kind: KindManual}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddToShelf("Keep", []string{b.Path}); err != nil {
+		t.Fatal(err)
+	}
+	// Wind the file back to version 2.
+	for _, q := range []string{
+		`ALTER TABLE books DROP COLUMN cover_w`,
+		`ALTER TABLE books DROP COLUMN cover_h`,
+		`PRAGMA user_version=2`,
+	} {
+		if _, err := db.sql.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	db.Close()
+
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var v int
+	db.sql.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != schemaVersion {
+		t.Errorf("user_version = %d, want %d", v, schemaVersion)
+	}
+	got, err := db.ByID(b.ID)
+	if err != nil {
+		t.Fatalf("the book did not survive the migration: %v", err)
+	}
+	if got.CoverWidth != 40 || got.CoverHeight != 64 {
+		t.Errorf("migrated cover size %dx%d, want 40x64", got.CoverWidth, got.CoverHeight)
+	}
+	if books, err := db.ShelfBooks("Keep"); err != nil || len(books) != 1 {
+		t.Errorf("shelf after migration: %d books, %v; want the one it had", len(books), err)
+	}
+}

@@ -1521,6 +1521,14 @@
           "has_cover": {
             "type": "boolean"
           },
+          "cover_width": {
+            "type": "integer",
+            "description": "The cover's width in pixels. Absent when there is no cover, or for one indexed before sizes were recorded."
+          },
+          "cover_height": {
+            "type": "integer",
+            "description": "The cover's height in pixels. Absent like cover_width."
+          },
           "reading": {
             "$ref": "#/components/schemas/Reading"
           },

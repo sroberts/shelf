@@ -49,6 +49,10 @@ CREATE TABLE books (
   identifiers   TEXT,
   added_unix    INTEGER NOT NULL,
   cover_blob    BLOB,
+  -- The stored cover's pixel size, so a client can draw a cover at its own
+  -- shape before the image arrives. NULL where there is no cover.
+  cover_w       INTEGER,
+  cover_h       INTEGER,
   meta_json     TEXT,
   tags_flat     TEXT
 );
@@ -101,7 +105,12 @@ END;
 // schemaVersion is bumped whenever schema changes. Because the index is a pure
 // cache, an unrecognized version is handled by rebuilding from scratch rather
 // than by writing migration code.
-const schemaVersion = 2
+//
+// The exception is a change that only adds to the schema, which is migrated in
+// place (see migrations). A rebuild is not free: until the next scan finishes,
+// a shelf edit saves shelves.toml without the members not yet re-indexed
+// (issue 57), and the scan re-reads every cover in the library.
+const schemaVersion = 3
 
 // DB is an open library index.
 type DB struct {
@@ -192,6 +201,9 @@ func (db *DB) init() error {
 	case version == 0:
 		return db.create()
 
+	case version >= 2 && version < schemaVersion:
+		return db.migrate(version)
+
 	default:
 		return fmt.Errorf("index schema version %d is not version %d", version, schemaVersion)
 	}
@@ -234,4 +246,71 @@ func (db *DB) Count() (int, error) {
 	var n int
 	err := db.sql.QueryRow(`SELECT count(*) FROM books`).Scan(&n)
 	return n, err
+}
+
+// migrations bring an index at version n up to n+1, keyed by n. Each one only
+// adds to the schema, so nothing already indexed has to be read again.
+var migrations = map[int]func(tx *sql.Tx) error{
+	2: addCoverSize,
+}
+
+func (db *DB) migrate(from int) error {
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for v := from; v < schemaVersion; v++ {
+		step, ok := migrations[v]
+		if !ok {
+			return fmt.Errorf("no migration from index schema version %d", v)
+		}
+		if err := step(tx); err != nil {
+			return fmt.Errorf("migrate index schema %d to %d: %w", v, v+1, err)
+		}
+	}
+	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, schemaVersion)); err != nil {
+		return fmt.Errorf("set schema version: %w", err)
+	}
+	return tx.Commit()
+}
+
+// addCoverSize adds the cover size columns and fills them from the covers
+// already stored. Only each image's header is decoded.
+func addCoverSize(tx *sql.Tx) error {
+	for _, col := range []string{"cover_w", "cover_h"} {
+		if _, err := tx.Exec(`ALTER TABLE books ADD COLUMN ` + col + ` INTEGER`); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(`SELECT id, cover_blob FROM books WHERE length(cover_blob) > 0`)
+	if err != nil {
+		return err
+	}
+	type size struct{ id, w, h int64 }
+	var sizes []size
+	for rows.Next() {
+		var (
+			id   int64
+			blob []byte
+		)
+		if err := rows.Scan(&id, &blob); err != nil {
+			rows.Close()
+			return err
+		}
+		if w, h := coverSize(blob); w > 0 {
+			sizes = append(sizes, size{id, int64(w), int64(h)})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, s := range sizes {
+		if _, err := tx.Exec(`UPDATE books SET cover_w = ?, cover_h = ? WHERE id = ?`, s.w, s.h, s.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

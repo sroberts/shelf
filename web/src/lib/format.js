@@ -41,10 +41,14 @@ export function year(pubdate) {
   return m ? m[1] : '';
 }
 
-/** ["A", "B", "C"] → "A, B and C". */
-export function authors(list) {
+/**
+ * ["A", "B", "C"] → "A, B and C". With no names, the fallback: the book page
+ * says "Unknown author", while a card or row, where it would repeat down
+ * every PDF and XTC, says nothing.
+ */
+export function authors(list, fallback = 'Unknown author') {
   const names = (list || []).filter(Boolean);
-  if (names.length <= 1) return names[0] || 'Unknown author';
+  if (names.length <= 1) return names[0] || fallback;
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 

@@ -205,7 +205,12 @@
   {#each toasts.items as t (t.id)}
     <div class="toast {t.kind}" role={t.kind === 'error' ? 'alert' : 'status'}>
       <span>{t.message}</span>
-      <button class="btn ghost small" onclick={() => dismiss(t.id)} aria-label="Dismiss">Dismiss</button>
+      <span class="toast-actions">
+        {#if t.action}
+          <button class="btn ghost small strong" onclick={() => (dismiss(t.id), t.action.run())}>{t.action.label}</button>
+        {/if}
+        <button class="btn ghost small" onclick={() => dismiss(t.id)}>Dismiss</button>
+      </span>
     </div>
   {/each}
 </div>
@@ -579,6 +584,16 @@
 
   .toast .btn {
     color: inherit;
+  }
+
+  .toast-actions {
+    display: flex;
+    flex: none;
+    gap: 0.25rem;
+  }
+
+  .toast .btn.strong {
+    font-weight: 650;
   }
 
   .toast .btn:hover {

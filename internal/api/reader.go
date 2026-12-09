@@ -459,6 +459,18 @@ func (s *Service) ReadInfo(id int64, caller string) (*ReadInfo, error) {
 // keeps it from loading anything from elsewhere.
 const resourceCSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'"
 
+// servedType is the Content-Type a book's file is sent with. The manifest's
+// media type is the book's claim; never let it, or the browser guessing,
+// make a file HTML. Media types are case-insensitive, so "Text/HTML" is
+// caught too.
+func servedType(typ string) string {
+	t := strings.ToLower(strings.TrimSpace(typ))
+	if t == "" || strings.HasPrefix(t, "text/html") {
+		return "application/octet-stream"
+	}
+	return typ
+}
+
 func (s *Server) readInfo(w http.ResponseWriter, r *http.Request, user string) {
 	id, ok := s.pathID(w, r)
 	if !ok {
@@ -490,7 +502,9 @@ func (s *Server) readResource(w http.ResponseWriter, r *http.Request, _ string) 
 	defer f.Close()
 	data, typ, err := f.Resource(r.PathValue("path"))
 	switch {
-	case errors.Is(err, epub.ErrResourceNotFound):
+	case errors.Is(err, epub.ErrResourceNotFound), errors.Is(err, epub.ErrMissingEntry):
+		// A manifest item with no file behind it is as absent as an
+		// undeclared one; it is the book's damage, not the server's.
 		s.fail(w, r, fmt.Errorf("%w: no such file in book %d", ErrNotFound, id))
 		return
 	case errors.Is(err, epub.ErrResourceTooLarge):
@@ -500,11 +514,7 @@ func (s *Server) readResource(w http.ResponseWriter, r *http.Request, _ string) 
 		s.fail(w, r, err)
 		return
 	}
-	// Never let the browser guess: a mislabelled file must not become HTML.
-	if typ == "" || strings.HasPrefix(typ, "text/html") {
-		typ = "application/octet-stream"
-	}
-	w.Header().Set("Content-Type", typ)
+	w.Header().Set("Content-Type", servedType(typ))
 	w.Header().Set("Content-Security-Policy", resourceCSP)
 	// Revalidated rather than cached for long: an edit rewrites the book
 	// under the same id and paths.
@@ -557,6 +567,7 @@ func (s *Server) xtcPage(w http.ResponseWriter, r *http.Request, _ string) {
 type SearchHit struct {
 	Spine      int     `json:"spine"`
 	Pointer    string  `json:"pointer"`
+	End        string  `json:"end,omitempty"`
 	Snippet    string  `json:"snippet"`
 	MatchStart int     `json:"match_start"`
 	Length     int     `json:"length"`
@@ -591,7 +602,7 @@ func (s *Service) SearchBook(id int64, q string, limit int) ([]SearchHit, error)
 	out := make([]SearchHit, 0, len(hits))
 	for _, h := range hits {
 		out = append(out, SearchHit{
-			Spine: h.SpineIndex, Pointer: h.XPointer, Snippet: h.Snippet,
+			Spine: h.SpineIndex, Pointer: h.XPointer, End: h.XPointerEnd, Snippet: h.Snippet,
 			MatchStart: h.MatchStart, Length: h.MatchEnd - h.MatchStart, Percentage: h.Percentage,
 		})
 	}

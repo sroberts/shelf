@@ -177,6 +177,19 @@ func (m syncModel) buildPlan(ctx context.Context, books []*library.Book) tea.Cmd
 			Options:  syncpkg.Options{Prune: cfg.Sync.Prune},
 		})
 
+		// An empty plan never reaches execute, which is where the manifest is
+		// otherwise saved. Record the entries to forget and the document ids
+		// of books already in place here, still off the Elm loop, as `shelf
+		// sync` does; without it a library synced before ids were kept never
+		// learns them from the TUI, and the reader's progress never joins.
+		if plan.IsEmpty() && (len(plan.Drops) > 0 || len(plan.DocIDs) > 0) {
+			syncpkg.ApplyDrops(manifest, plan.Drops)
+			syncpkg.ApplyDocIDs(manifest, plan.DocIDs)
+			if err := manifest.Save(manifestPath); err != nil {
+				app.Log.Error("could not save manifest", "err", err)
+			}
+		}
+
 		return planReadyMsg{dev: dev, client: client, manifest: manifest, plan: plan}
 	}
 }

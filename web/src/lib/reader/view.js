@@ -18,13 +18,46 @@
 import { fromPosition, toPosition, parse } from './xpointer.js';
 
 const FRAME_CSP =
-  "default-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; script-src 'none'";
+  "default-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; script-src 'none'; form-action 'none'; base-uri 'self'";
 
 const DROP = new Set([
   'script', 'noscript', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'form', 'input',
   'button', 'select', 'textarea', 'meta', 'base', 'portal', 'template', 'dialog',
 ]);
+// SMIL elements can rewrite a link or a source after sanitizing has passed it.
+const ANIMATE = new Set(['set', 'animate', 'animatemotion', 'animatetransform']);
 const URL_ATTRS = ['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'data', 'background', 'srcset'];
+const XLINK = 'http://www.w3.org/1999/xlink';
+
+/**
+ * Whether a URL attribute names a scheme that runs or renders markup. The
+ * URL parser drops ASCII tabs and newlines anywhere in a URL ("java\tscript:"
+ * is javascript:) and trims spaces and controls around it, so all of those
+ * are dropped before matching. Exported for tests.
+ */
+export function unsafeURL(value) {
+  const v = String(value).replace(/[\u0000- ]/g, '').toLowerCase();
+  return /^(javascript|vbscript|data:text\/html|data:image\/svg|data:application\/xhtml)/.test(v);
+}
+
+/**
+ * The link a click inside the book activates, or null. Not only <a href>: an
+ * SVG <a> links by xlink:href (which the selector a[href] does not match), an
+ * <area> by its href, and MathML may put href on any element. A link missed
+ * here would navigate the frame itself, away from the reader and out from
+ * under its policy, so every element carrying an href counts. Exported for
+ * tests.
+ * @param {any} target
+ * @returns {{el: Element, href: string} | null}
+ */
+export function linkFor(target) {
+  for (let n = target; n && n.nodeType !== 9; n = n.parentNode) {
+    if (n.nodeType !== 1) continue;
+    const href = n.getAttribute('href') ?? n.getAttributeNS(XLINK, 'href');
+    if (href != null) return { el: n, href };
+  }
+  return null;
+}
 
 /** Removes what could run or reach outside the book. Exported for tests. */
 export function sanitize(root) {
@@ -32,16 +65,20 @@ export function sanitize(root) {
   const walker = root.ownerDocument.createTreeWalker(root, 1 /* SHOW_ELEMENT */);
   for (let el = /** @type {Element | null} */ (walker.currentNode); el; el = /** @type {Element | null} */ (walker.nextNode())) {
     const name = (el.localName || '').toLowerCase();
-    if (DROP.has(name) || (name === 'link' && !/\bstylesheet\b/i.test(el.getAttribute('rel') || ''))) {
+    if (
+      DROP.has(name) ||
+      (name === 'link' && !/\bstylesheet\b/i.test(el.getAttribute('rel') || '')) ||
+      (ANIMATE.has(name) && /href|src/i.test(el.getAttribute('attributeName') || ''))
+    ) {
       doomed.push(el);
       continue;
     }
     for (const attr of [...el.attributes]) {
       const a = attr.name.toLowerCase();
       if (a.startsWith('on') || a === 'srcdoc' || a === 'target' || a === 'ping') {
-        el.removeAttribute(attr.name);
-      } else if (URL_ATTRS.includes(a) && /^\s*(javascript|vbscript|data:text\/html)/i.test(attr.value)) {
-        el.removeAttribute(attr.name);
+        el.removeAttributeNode(attr);
+      } else if (URL_ATTRS.includes(a) && unsafeURL(attr.value)) {
+        el.removeAttributeNode(attr);
       }
     }
   }
@@ -139,6 +176,13 @@ export class PageView {
     this.settings = { fontScale: 1, lineHeight: null, font: 'publisher', theme: 'light', margin: 32 };
     this.width = 0;
     this.height = 0;
+    // Opens run one at a time, and only the newest asked for proceeds. Two
+    // overlapping opens would otherwise share one load event and both fill
+    // the frame: styles appended twice and every listener wired twice, so
+    // one key press turned two pages.
+    this.generation = 0;
+    /** @type {Promise<unknown>} */
+    this.opening = Promise.resolve();
   }
 
   get doc() {
@@ -150,7 +194,15 @@ export class PageView {
    * absolute URL its relative links resolve against, `fragment` its 1-based
    * spine position for pointers.
    */
-  async open({ text, base, fragment, html = false }) {
+  async open(doc) {
+    const gen = ++this.generation;
+    const run = this.opening.then(() => (gen === this.generation ? this.load(doc, gen) : false));
+    this.opening = run.catch(() => {});
+    return run;
+  }
+
+  /** @returns {Promise<boolean>} false when a newer open superseded this one */
+  async load({ text, base, fragment, html = false }, gen) {
     const src = html ? new DOMParser().parseFromString(text, 'text/html') : parseDocument(text);
     sanitize(src.documentElement);
     this.fragment = fragment;
@@ -159,6 +211,7 @@ export class PageView {
       this.frame.addEventListener('load', resolve, { once: true });
       this.frame.srcdoc = skeleton(base, root.getAttribute('lang') || root.getAttribute('xml:lang'), root.getAttribute('dir'));
     });
+    if (gen !== this.generation) return false;
     const doc = this.doc;
     const loads = [];
     for (const el of src.head ? [...src.head.children] : []) {
@@ -187,11 +240,13 @@ export class PageView {
     this.wire(doc);
     // Stylesheets change the layout; wait for them, but not forever.
     await Promise.race([Promise.all(loads), new Promise((r) => setTimeout(r, 2500))]);
+    if (gen !== this.generation) return false;
     this.layout();
     // Images and web fonts arriving later change the page count; keep the
     // reading place across the change.
-    for (const img of doc.images) if (!img.complete) img.addEventListener('load', () => this.relayout(), { once: true });
-    doc.fonts?.ready.then(() => this.relayout());
+    for (const img of doc.images) if (!img.complete) img.addEventListener('load', () => this.doc === doc && this.relayout(), { once: true });
+    doc.fonts?.ready.then(() => this.doc === doc && this.relayout());
+    return true;
   }
 
   /** Applies size and settings, and counts pages. */
@@ -245,6 +300,9 @@ export class PageView {
     const range = doc.createRange();
     try {
       range.setStart(node, offset);
+      // A collapsed range has no box in some engines; measure the character
+      // at the offset instead, which is the one that has to be on the page.
+      if (node.nodeType === 3 && offset < node.data.length) range.setEnd(node, offset + 1);
     } catch {
       range.selectNode(node);
     }
@@ -318,10 +376,17 @@ export class PageView {
 
   wire(doc) {
     doc.addEventListener('click', (e) => {
-      const a = /** @type {Element} */ (e.target)?.closest?.('a[href]');
-      if (a) {
+      const link = linkFor(e.target);
+      if (link) {
+        // The frame never follows a link itself; the reader decides.
         e.preventDefault();
-        this.hooks.onLink?.(/** @type {HTMLAnchorElement} */ (a).href);
+        let href;
+        try {
+          href = new URL(link.href.trim(), doc.baseURI).href;
+        } catch {
+          return;
+        }
+        this.hooks.onLink?.(href);
         return;
       }
       if (!doc.getSelection()?.isCollapsed) return;

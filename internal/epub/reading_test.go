@@ -3,6 +3,7 @@ package epub
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -191,6 +192,57 @@ func TestTOCTruncatedNavKeepsWhatParsed(t *testing.T) {
 	nav := `<html><body><nav epub:type="toc"><ol><li><a href="text/ch1.xhtml">One</a></li><li><a href="text/ch2.xhtml">Two`
 	if got := titles(readingBook(t, nav).TOC()); !reflect.DeepEqual(got, []string{"One", "Two"}) {
 		t.Errorf("toc = %q", got)
+	}
+}
+
+func TestTOCDepthIsBounded(t *testing.T) {
+	const n = 5000
+	var b strings.Builder
+	b.WriteString(`<html><body><nav epub:type="toc"><ol>`)
+	for i := range n {
+		fmt.Fprintf(&b, `<li><a href="text/ch1.xhtml">L%d</a><ol>`, i)
+	}
+	for range n {
+		b.WriteString(`</ol></li>`)
+	}
+	b.WriteString(`</ol><li><a href="text/ch2.xhtml">After</a></li></nav></body></html>`)
+	toc := readingBook(t, b.String()).TOC()
+	depth := 0
+	for es := toc; len(es) > 0; es = es[0].Children {
+		depth++
+	}
+	if depth != maxTOCDepth {
+		t.Errorf("depth = %d, want %d", depth, maxTOCDepth)
+	}
+	// The entries dropped below the cap still close in step, so what follows
+	// the deep list lands at the top level where it belongs.
+	if got := titles(toc); !reflect.DeepEqual(got, []string{"L0", "After"}) {
+		t.Errorf("top level = %q", got)
+	}
+}
+
+func TestExtractionDepthIsBounded(t *testing.T) {
+	// Unclosed inline elements: each one used to copy its whole path, so
+	// memory grew with the square of the nesting.
+	doc := `<html><body><p>Before.</p>` + strings.Repeat("<i>", 200000) + `deep</body></html>`
+	d := extractText([]byte(doc))
+	if len(d.blocks) == 0 || string(d.blocks[0].text) != "Before." {
+		t.Fatalf("blocks = %+v", d.blocks)
+	}
+}
+
+func TestEntryLookupMatchesEqualFold(t *testing.T) {
+	for _, tc := range [][2]string{{"OEBPS/Text/A.xhtml", "oebps/text/a.xhtml"}, {"K.css", "K.css"}, {"ſ.x", "S.X"}} {
+		if foldKey(tc[0]) != foldKey(tc[1]) || !strings.EqualFold(tc[0], tc[1]) {
+			t.Errorf("%q and %q fold differently", tc[0], tc[1])
+		}
+	}
+	if foldKey("a.xhtml") == foldKey("b.xhtml") {
+		t.Error("distinct names share a key")
+	}
+	f := readingBook(t, readingNav)
+	if f.entry("oebps/STYLE.css") == nil || f.entry("./OEBPS/style.css") == nil || f.entry("OEBPS/missing.css") != nil {
+		t.Error("entry lookup")
 	}
 }
 
@@ -442,4 +494,28 @@ func FuzzExtractText(f *testing.F) {
 			}
 		}
 	})
+}
+
+// The match is found in whitespace-collapsed text, so an end computed as the
+// start plus the match's length would stop short of a source line break. The
+// end pointer comes from the source offsets instead.
+func TestSearchEndPointerSpansCollapsedWhitespace(t *testing.T) {
+	d := extractText([]byte("<html><body><p>The quick\n      brown fox.</p><p>Foo <em>bar</em></p></body></html>"))
+	d.spine = 0
+	b := d.blocks[0]
+	folded, starts, ends := foldRunes(b.text)
+	j := strings.Index(folded, "quick brown")
+	ms, me := starts[j], ends[j+len("quick brown")-1]
+	if got := d.pointer(b, ms); got != "/body/DocFragment[1]/body/p[1]/text().4" {
+		t.Errorf("start = %q", got)
+	}
+	// "The quick\n      brown": 'n' of brown is source offset 20.
+	if got := d.endPointer(b, ms, me); got != "/body/DocFragment[1]/body/p[1]/text().21" {
+		t.Errorf("end = %q, want offset 21", got)
+	}
+	// A match running into another text node has no exact end.
+	b = d.blocks[1]
+	if got := d.endPointer(b, 0, len(b.text)); got != "" {
+		t.Errorf("end across nodes = %q, want empty", got)
+	}
 }

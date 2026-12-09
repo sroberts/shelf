@@ -154,12 +154,22 @@ func (n *tocNode) entry() TOCEntry {
 type tocTree struct {
 	roots []*tocNode
 	stack []*tocNode
+	// skipped counts entries opened past maxTOCDepth, which are dropped: a
+	// hostile navigation document nested a million deep would otherwise
+	// become a tree every later step (JSON, the web UI) recurses through.
+	skipped int
 }
 
-func (t *tocTree) open() *tocNode {
-	n := &tocNode{}
-	t.stack = append(t.stack, n)
-	return n
+// maxTOCDepth bounds the table of contents' nesting. Real books use two or
+// three levels.
+const maxTOCDepth = 32
+
+func (t *tocTree) open() {
+	if len(t.stack) >= maxTOCDepth {
+		t.skipped++
+		return
+	}
+	t.stack = append(t.stack, &tocNode{})
 }
 
 func (t *tocTree) top() *tocNode {
@@ -170,6 +180,10 @@ func (t *tocTree) top() *tocNode {
 }
 
 func (t *tocTree) close() {
+	if t.skipped > 0 {
+		t.skipped--
+		return
+	}
 	if len(t.stack) == 0 {
 		return
 	}

@@ -16,6 +16,8 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
+	"unicode"
 )
 
 // Namespaces used in the OCF container and OPF package documents.
@@ -54,6 +56,14 @@ type File struct {
 	opfPath string // archive-relative path to the package document
 	opfData []byte // raw bytes, retained for byte-preserving write-back
 	pkg     *pkgDoc
+
+	// Entry names, indexed on first lookup. A linear scan per lookup made
+	// Spine, which looks up every item, quadratic in an archive's size: a
+	// crafted book of tens of thousands of entries and itemrefs cost minutes
+	// of CPU per request to open it in the reader.
+	indexOnce sync.Once
+	byName    map[string]*zip.File
+	byFold    map[string]*zip.File
 }
 
 // Open opens an EPUB file for reading.
@@ -183,18 +193,40 @@ func (f *File) readEntry(name string, limit int64) ([]byte, error) {
 // entry finds an archive entry by name, tolerating the leading "./" that some
 // producers emit and falling back to a case-insensitive match.
 func (f *File) entry(name string) *zip.File {
+	f.indexOnce.Do(func() {
+		f.byName = make(map[string]*zip.File, len(f.zr.File))
+		f.byFold = make(map[string]*zip.File, len(f.zr.File))
+		// First entry wins in both, as the scans this replaced returned.
+		for _, e := range f.zr.File {
+			n := path.Clean(e.Name)
+			if _, dup := f.byName[n]; !dup {
+				f.byName[n] = e
+			}
+			if k := foldKey(n); f.byFold[k] == nil {
+				f.byFold[k] = e
+			}
+		}
+	})
 	name = path.Clean(name)
-	for _, e := range f.zr.File {
-		if path.Clean(e.Name) == name {
-			return e
-		}
+	if e := f.byName[name]; e != nil {
+		return e
 	}
-	for _, e := range f.zr.File {
-		if strings.EqualFold(path.Clean(e.Name), name) {
-			return e
+	return f.byFold[foldKey(name)]
+}
+
+// foldKey maps every rune to the least rune of its case-folding orbit, so two
+// names have the same key exactly when strings.EqualFold says they match.
+func foldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		least := r
+		for c := unicode.SimpleFold(r); c != r; c = unicode.SimpleFold(c) {
+			least = min(least, c)
 		}
+		b.WriteRune(least)
 	}
-	return nil
+	return b.String()
 }
 
 // resolveHref turns an OPF-relative href into an archive-relative path.

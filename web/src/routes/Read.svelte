@@ -28,7 +28,7 @@
   let chrome = $state(true);
   let panel = $state(/** @type {null | 'toc' | 'search' | 'highlights' | 'settings'} */ (null));
   let selection = $state(/** @type {null | {text: string, start: string, end: string, rect: DOMRect}} */ (null));
-  let noteFor = $state(/** @type {null | {start: string, end: string, text: string, id?: number}} */ (null));
+  let noteFor = $state(/** @type {null | {start: string, end: string, text: string, id?: number, color?: string}} */ (null));
   let note = $state('');
   let definition = $state(/** @type {null | {word: string, result?: any, error?: string}} */ (null));
 
@@ -69,7 +69,9 @@
 
   onMount(() => {
     load();
-    const ro = new ResizeObserver(() => view?.doc && (view.relayout(), sync()));
+    // relayout reports back through onRelayout, which updates the page count
+    // and records the place.
+    const ro = new ResizeObserver(() => view?.doc && view.relayout());
     ro.observe(stage);
     const away = () => document.visibilityState === 'hidden' && flush(true);
     document.addEventListener('visibilitychange', away);
@@ -94,7 +96,7 @@
         textChunks = chunkText(decode(await res.arrayBuffer()));
         spine = textChunks.map((c, i) => ({ path: String(i), size: c.length }));
       } else if (info.format === 'epub') {
-        spine = info.spine.filter((s) => s.linear !== false).length ? info.spine : info.spine;
+        spine = info.spine;
       }
       if (!isXTC) {
         view = new PageView(frame, {
@@ -102,7 +104,13 @@
           onKey: key,
           onLink: follow,
           onSelect: (s) => (selection = s),
-          onRelayout: sync,
+          onRelayout: () => {
+            // A relayout can change the page count and the page the place is
+            // on; the meter and the saved percentage must follow.
+            page = view.page;
+            pages = view.pages;
+            sync();
+          },
         });
       }
       highlights = account ? await api.highlights(id, account).catch(() => []) : [];
@@ -141,6 +149,9 @@
     } else {
       await openSpine(firstLinear(), 0);
     }
+    // Only now is there a place worth recording: before this, a resize or a
+    // relayout would save the top of an empty frame over the real last place.
+    ready = true;
     sync(false);
   }
 
@@ -157,11 +168,11 @@
     }
     const ptr = parse(p.progress);
     if (ptr?.fragment && ptr.fragment <= spine.length) {
-      await openSpine(ptr.fragment - 1, 0);
+      if (!(await openSpine(ptr.fragment - 1, 0))) return;
       if (view.goToPointer(p.progress)) return afterTurn();
     }
     const at = locate(spine.map((s) => s.size), p.percentage);
-    await openSpine(at.index, 0);
+    if (!(await openSpine(at.index, 0))) return;
     view.goTo(Math.round(at.within * (view.pages - 1)));
     afterTurn();
   }
@@ -170,34 +181,57 @@
     if (isXTC) return showPage(l.page ?? 0);
     const ptr = parse(l.ptr);
     const i = ptr?.fragment ? ptr.fragment - 1 : 0;
-    await openSpine(Math.min(i, spine.length - 1), 0);
+    if (!(await openSpine(Math.min(i, spine.length - 1), 0))) return;
     view.goToPointer(l.ptr);
     afterTurn();
   }
 
-  /** Shows spine item i at page p (negative counts from the end). */
+  // Which spine item the frame holds, -1 while one is loading or none is.
+  // Kept apart from index, which is what the reader shows as current, so a
+  // failed or superseded load never leaves the two disagreeing.
+  let shown = -1;
+  // Each openSpine call's number; a call that is no longer the newest stops
+  // at its next await rather than turning pages in a document it did not ask
+  // for.
+  let opening = 0;
+
+  /**
+   * Shows spine item i at page p (negative counts from the end). Resolves
+   * false when the item did not open, or a newer call took over.
+   */
   async function openSpine(i, p) {
-    if (i < 0 || i >= spine.length) return;
+    if (i < 0 || i >= spine.length) return false;
+    const seq = ++opening;
     busy = true;
     try {
-      if (i !== index || !view.doc?.body?.childElementCount) {
-        index = i;
+      if (i !== shown) {
+        shown = -1;
+        let opened;
         if (info.format === 'txt') {
-          await view.open({ text: textChunks[i], base: '', fragment: i + 1, html: true });
+          opened = await view.open({ text: textChunks[i], base: '', fragment: i + 1, html: true });
         } else {
           const url = readBase(id) + spine[i].path.split('/').map(encodeURIComponent).join('/');
           const res = await fetch(url, { credentials: 'same-origin' });
           if (!res.ok) throw new Error(`This chapter could not be loaded (${res.status}).`);
-          await view.open({ text: await res.text(), base: new URL(url, location.href).href, fragment: i + 1 });
+          const text = await res.text();
+          if (seq !== opening) return false;
+          opened = await view.open({ text, base: new URL(url, location.href).href, fragment: i + 1 });
         }
+        if (!opened) return false;
+        shown = i;
+        if (seq !== opening) return false;
+        index = i;
         view.layout(settings);
       }
+      if (seq !== opening) return false;
       view.goTo(p < 0 ? view.pages + p : p);
       afterTurn();
+      return true;
     } catch (err) {
-      toast(err.message, 'error');
+      if (seq === opening) toast(err.message, 'error');
+      return false;
     } finally {
-      busy = false;
+      if (seq === opening) busy = false;
     }
   }
 
@@ -210,8 +244,11 @@
     sync();
   }
 
+  // Page turns wait while a chapter loads: a turn then would act on the
+  // document being replaced, or start a second load past the first.
   async function next() {
     if (isXTC) return showPage(page + 1);
+    if (busy || !view) return;
     if (view.page < view.pages - 1) {
       view.goTo(view.page + 1);
       afterTurn();
@@ -222,6 +259,7 @@
 
   async function prev() {
     if (isXTC) return showPage(page - 1);
+    if (busy || !view) return;
     if (view.page > 0) {
       view.goTo(view.page - 1);
       afterTurn();
@@ -238,6 +276,8 @@
 
   function key(e) {
     if (e.defaultPrevented || e.target?.closest?.('input, textarea, select')) return;
+    // Space on a focused control presses it; it must not also turn the page.
+    if (e.key === ' ' && e.target?.closest?.('button, a[href], [role="radio"]')) return;
     if (['ArrowRight', 'PageDown', ' '].includes(e.key)) {
       e.preventDefault();
       e.shiftKey && e.key === ' ' ? prev() : next();
@@ -269,7 +309,7 @@
     const path = decodeURIComponent(rest);
     const i = spine.findIndex((s) => s.path === path);
     if (i < 0) return;
-    await openSpine(i, 0);
+    if (!(await openSpine(i, 0))) return;
     if (frag && view.goToId(decodeURIComponent(frag))) afterTurn();
   }
 
@@ -285,7 +325,10 @@
   }
 
   /** Records the place locally at once, and on the server after a pause. */
+  let ready = false;
+
   function sync(debounce = true) {
+    if (!ready) return;
     const pos = currentPosition();
     if (!pos) return;
     localStorage.setItem(localKey(), JSON.stringify({ ...pos, timestamp: Math.floor(Date.now() / 1000) }));
@@ -335,7 +378,7 @@
     const i = spine.findIndex((s) => s.path === t.path);
     if (i < 0) return;
     panel = null;
-    await openSpine(i, 0);
+    if (!(await openSpine(i, 0))) return;
     if (t.fragment && view.goToId(t.fragment)) afterTurn();
   }
 
@@ -362,9 +405,11 @@
   async function openHit(h) {
     panel = null;
     const p = parse(h.pointer);
-    const end = p && p.offset != null ? format({ ...p, offset: p.offset + (h.length ?? query.trim().length) }) : h.pointer;
+    // The exact end when the hit carries one; adding the length is the
+    // fallback, and falls short where the source breaks a line in the match.
+    const end = h.end || (p && p.offset != null ? format({ ...p, offset: p.offset + (h.length ?? query.trim().length) }) : h.pointer);
     searchMark = { start: h.pointer, end };
-    await openSpine(h.spine, 0);
+    if (!(await openSpine(h.spine, 0))) return;
     view.goToPointer(h.pointer);
     afterTurn();
   }
@@ -418,9 +463,13 @@
       toast('Highlight removed.', 'info', {
         label: 'Undo',
         run: async () => {
-          const back = await api.addHighlight(id, account, { start: h.start, end: h.end, text: h.text, color: h.color, note: h.note, percentage: h.percentage });
-          highlights = [...highlights, back].sort((a, b) => a.percentage - b.percentage);
-          view?.paint(highlights, searchMark);
+          try {
+            const back = await api.addHighlight(id, account, { start: h.start, end: h.end, text: h.text, color: h.color, note: h.note, percentage: h.percentage });
+            highlights = [...highlights, back].sort((a, b) => a.percentage - b.percentage);
+            view?.paint(highlights, searchMark);
+          } catch (err) {
+            toast(err.message, 'error');
+          }
         },
       });
     } catch (err) {
@@ -432,7 +481,7 @@
     panel = null;
     const p = parse(h.start);
     if (!p?.fragment) return;
-    await openSpine(p.fragment - 1, 0);
+    if (!(await openSpine(p.fragment - 1, 0))) return;
     view.goToPointer(h.start);
     afterTurn();
   }
@@ -517,9 +566,14 @@
         const t = p.textContent ?? '';
         let at = t.toLowerCase().indexOf(needle);
         while (at >= 0 && out.length < 100) {
+          // Pointer offsets count code points; indexOf counts UTF-16 units,
+          // which differ past the first astral character (an emoji, say).
+          const cp = [...t.slice(0, at)].length;
+          const base = `/body/DocFragment[${i + 1}]/body/p[${k + 1}]/text()`;
           out.push({
             spine: i,
-            pointer: `/body/DocFragment[${i + 1}]/body/p[${k + 1}]/text().${at}`,
+            pointer: `${base}.${cp}`,
+            end: `${base}.${cp + [...t.slice(at, at + needle.length)].length}`,
             snippet: t.slice(Math.max(0, at - 70), at + needle.length + 70),
             match_start: Math.min(at, 70),
             length: needle.length,

@@ -75,6 +75,17 @@ func TestReadInfoAndResources(t *testing.T) {
 	}
 }
 
+func TestServedTypeNeverHTML(t *testing.T) {
+	for _, typ := range []string{"", "text/html", "Text/HTML", " TEXT/html; charset=utf-8"} {
+		if got := servedType(typ); got != "application/octet-stream" {
+			t.Errorf("servedType(%q) = %q", typ, got)
+		}
+	}
+	if got := servedType("image/jpeg"); got != "image/jpeg" {
+		t.Errorf("servedType(image/jpeg) = %q", got)
+	}
+}
+
 func TestReadRefusesAFormatItCannotShow(t *testing.T) {
 	f, _, _ := readerFixture(t)
 	books, _ := f.db.All()

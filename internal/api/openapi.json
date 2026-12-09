@@ -2126,6 +2126,10 @@
             "type": "string",
             "description": "KOReader XPointer of the match"
           },
+          "end": {
+            "type": "string",
+            "description": "KOReader XPointer just past the match, when it starts and ends in one text node"
+          },
           "snippet": {
             "type": "string"
           },

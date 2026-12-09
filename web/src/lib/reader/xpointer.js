@@ -156,8 +156,11 @@ function utf16(s, cp) {
  */
 export function fromPosition(body, node, offset, fragment) {
   if (node.nodeType !== 3) {
-    // A boundary between children: name the child it sits before.
-    const child = node.childNodes?.[offset];
+    // A boundary between children: name the child it sits before. Only an
+    // element or text child can be named; a comment or processing
+    // instruction there stands for the next one that can, or the parent.
+    let child = node.childNodes?.[offset];
+    while (child && child.nodeType !== 1 && child.nodeType !== 3) child = child.nextSibling;
     if (child) return fromPosition(body, child, 0, fragment);
     const steps = stepsTo(body, node);
     return steps ? format({ fragment, steps, offset: null }) : null;
@@ -199,6 +202,19 @@ export function toPosition(body, ptr) {
     }
   }
   // The text node is not there as numbered (a renderer that drops blank
-  // text nodes counts differently): read the offset across the element.
-  return pointAt(el, p.offset);
+  // text nodes counts differently), or the offset runs past it: read the
+  // offset across the element's text, still in code points.
+  return pointAtCodePoint(el, p.offset);
+}
+
+/** Like pointAt, but the offset counts code points, as pointers do. */
+function pointAtCodePoint(el, offset) {
+  let last = null;
+  for (const t of textNodes(el)) {
+    const n = [...t.data].length;
+    if (offset <= n) return { node: t, offset: utf16(t.data, offset) };
+    offset -= n;
+    last = t;
+  }
+  return last ? { node: last, offset: last.data.length } : { node: el, offset: 0 };
 }

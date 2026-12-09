@@ -17,6 +17,13 @@ import (
 // search allocate without limit.
 const maxDocumentSize = 16 << 20
 
+// maxElementDepth bounds element nesting during extraction. Every element
+// keeps its whole path from <body>, so memory grows with the square of the
+// depth: a few hundred kilobytes of unclosed <i> would otherwise ask for
+// tens of gigabytes. Real books nest a few dozen deep; extraction stops at
+// this depth and keeps what it read, as it does at any other damage.
+const maxElementDepth = 256
+
 // Search limits. The read budget bounds the whole book: a crafted archive can
 // declare thousands of spine documents each near maxDocumentSize, and a
 // search stops quietly once it has read this much rather than grinding
@@ -202,6 +209,8 @@ loop:
 				}
 			case parent == nil:
 				break loop // past </body>
+			case len(stack) >= maxElementDepth:
+				break loop
 			default:
 				parent.inText = false
 				if parent.counts == nil {
@@ -274,7 +283,14 @@ loop:
 type Hit struct {
 	SpineIndex int    // 0-based
 	XPointer   string // block, or text position where it is unambiguous
-	Snippet    string
+	// XPointerEnd is the text position just past the match, when the match
+	// ends in the same text node it starts in and XPointer is a text
+	// position; empty otherwise. It is computed from the source offsets
+	// because the match is found in whitespace-collapsed text, so the
+	// start's offset plus the match's length falls short wherever the
+	// source has a line break or a run of spaces inside the match.
+	XPointerEnd string
+	Snippet     string
 	// MatchStart and MatchEnd delimit the match in Snippet, in UTF-16 code
 	// units so the browser can slice the string directly.
 	MatchStart int
@@ -334,7 +350,7 @@ func (f *File) Search(query string, limit int) ([]Hit, error) {
 				ms, me := starts[from+j], ends[from+j+len(q)-1]
 				from += j + len(q)
 
-				h := Hit{SpineIndex: i, XPointer: d.pointer(b, ms)}
+				h := Hit{SpineIndex: i, XPointer: d.pointer(b, ms), XPointerEnd: d.endPointer(b, ms, me)}
 				h.Snippet, h.MatchStart, h.MatchEnd = snippet(b.text, ms, me)
 				h.Percentage = percentage(before, item.Size, total, len(spine), i, b.offset, d.size)
 				hits = append(hits, h)
@@ -363,6 +379,25 @@ func (d *docText) pointer(b rawBlock, r int) string {
 		}
 	}
 	return x.String()
+}
+
+// endPointer is the text position one past rune me-1 of block b, when runes
+// ms and me-1 come from the same text node and that node is the only text
+// child of its element (the condition under which pointer writes a text
+// position); otherwise empty.
+func (d *docText) endPointer(b rawBlock, ms, me int) string {
+	if ms < 0 || me <= ms || me > len(b.src) {
+		return ""
+	}
+	first, last := b.src[ms], b.src[me-1]
+	if first.node < 0 || last.node != first.node {
+		return ""
+	}
+	parent := d.nodes[last.node]
+	if parent.textCount != 1 {
+		return ""
+	}
+	return XPointer{Spine: d.spine, Steps: parent.steps, HasText: true, TextIndex: 1, Offset: int(last.off) + 1}.String()
 }
 
 func percentage(before, size, total int64, n, i int, offset, docSize int64) float64 {

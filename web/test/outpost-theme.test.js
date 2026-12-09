@@ -177,7 +177,8 @@ test('nothing waits on a transition or animation to end, and reduced motion stop
   for (const { file, text } of files) {
     assert.doesNotMatch(code(text), /transitionend|animationend/i, file);
   }
-  for (const f of readdirSync(join(src, 'lib'))) {
+  for (const f of readdirSync(join(src, 'lib'), { recursive: true })) {
+    if (!/\.(js|svelte)$/.test(f)) continue;
     assert.doesNotMatch(code(read(join('lib', f))), /transitionend|animationend/i, `lib/${f}`);
   }
   const reduced = baseCSS.slice(baseCSS.indexOf('@media (prefers-reduced-motion: reduce)'));

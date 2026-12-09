@@ -139,8 +139,10 @@ var cmdSync = &command{
 			return nil
 		}
 		if plan.IsEmpty() {
-			// Still record any manifest entries the planner decided to forget.
+			// Still record any manifest entries the planner decided to forget,
+			// and the document ids of books already in place.
 			syncpkg.ApplyDrops(manifest, plan.Drops)
+			syncpkg.ApplyDocIDs(manifest, plan.DocIDs)
 			return manifest.Save(manifestPath)
 		}
 
@@ -164,6 +166,7 @@ var cmdSync = &command{
 		// Persist whatever was accomplished, even on failure: the manifest is
 		// what makes a resumed sync skip the books that already transferred.
 		syncpkg.ApplyDrops(manifest, plan.Drops)
+		syncpkg.ApplyDocIDs(manifest, plan.DocIDs)
 		manifest.Touch(time.Now())
 		if err := manifest.Save(manifestPath); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not save the manifest: %v\n", err)

@@ -95,6 +95,36 @@ shelf progress clear id:42 --yes        # forgets shelf's copy only
 Clearing does not move the reader: it keeps its own position and pushes it
 again next time the book is open.
 
+A book sent optimized or converted (a PDF) is a different file on the reader,
+and its position is matched through the sync manifest. A book synced before
+shelf recorded these ids matches after its next sync, which uploads nothing.
+
+## Dictionary
+
+An offline English dictionary (Open English WordNet), installed once.
+
+```sh
+shelf dict install                      # ~10 MB download, verified; skips if current
+shelf define geese --json               # finds "goose"; inflections reduce to a base form
+shelf define ice cream                  # several arguments are one phrase
+```
+
+`define` exits 1 when the word has no entry, and says to run `dict install`
+when no dictionary is installed. Ask before installing: it downloads. Show the
+`source` attribution with definitions you pass on; the licence (CC BY 4.0)
+requires it.
+
+## Looking things up in a book
+
+```sh
+shelf search-in id:42 "the clocks were striking" --json   # where a phrase occurs, with % through the book
+shelf highlights id:42 --json                              # passages saved in the web reader, with notes
+```
+
+`search-in` works on EPUBs and exits 1 when the phrase does not occur.
+Highlights are made in the web reader only and belong to a reader account
+(`--user`, default `[kosync] user`).
+
 ## Reader accounts
 
 The reader signs in to the OPDS catalog and progress sync with a reader account.

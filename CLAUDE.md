@@ -57,6 +57,9 @@ back the other way; the device is a dumb, path-stable target.
   compiled in through decant): read only the first page, never `ReadValidateAndOptimize`, which
   walks the whole document; recover pdfcpu's panics; keep `model.ConfigPath = "disable"`.
 - `internal/kosync` — KOReader progress sync: document ids, store, and an embedded server.
+- `internal/dict` — offline English dictionary: Open English WordNet in WNDB format, pinned by
+  SHA-256 and installed into `Paths.DictDir()`. Index files are binary-searched on disk, never
+  loaded; keep it that way for small hosts. Show `dict.Attribution` with definitions (CC BY 4.0).
 - `internal/opds` — the library published as an OPDS 1.2 catalog, served by `shelf serve`.
 - `internal/sync` — manifest, planner, executor.
 - `internal/sdcard` — the same `sync.Transport` over a mounted card, for syncing without Wi-Fi.
@@ -73,6 +76,15 @@ back the other way; the device is a dumb, path-stable target.
   route table disagree. Add a route to both, or the test tells you which one you forgot.
 - `internal/ui` — the built web UI (`web/`, Svelte + Vite) embedded with `go:embed`, served at `/`
   with client-side routing. Without a build it serves a "UI not built" page; nothing else depends on it.
+  Its reader (`web/src/routes/Read.svelte`, `web/src/lib/reader/`) renders EPUB chapters itself: a
+  book's XHTML is untrusted, so it is parsed with DOMParser, stripped of scripts, handlers and
+  outward URLs (`sanitize`), and imported into a frame with `script-src 'none'` and no request off
+  the origin. The frame keeps `allow-scripts` only so the reader's own listeners fire in it.
+  `/v1/books/{id}/read/{path}` sends a `sandbox` CSP, so a chapter opened by its URL never runs as
+  shelf. Positions are KOReader XPointers (`internal/epub/xpointer.go` and `xpointer.js` must
+  agree: text offsets are code points within the k-th text node) written through the progress store
+  as device "shelf web", under every document id the book is known by. Highlights live in
+  `progress.db` (not disposable), keyed by book SHA-256, and move with a metadata edit.
 - `internal/syncrun` — one whole sync (open, list, prepare, plan, execute, save the manifest) for
   callers that are not a terminal. `shelf serve` runs it as jobs for the web UI and MCP.
 - `internal/ai` — the operator's AI models through Outpost (spec §15): a client, the genre
@@ -165,7 +177,9 @@ so REST, MCP and the UI cannot drift apart. The UI's contract is `openapi.json`.
 - TUI book actions are overlays in `internal/tui/actions.go` that capture every key and do their
   work in a `tea.Cmd`. Tests that open a text input use `settle`, not `runCmd`: the cursor blink
   is a command that never returns.
-- Known gaps: the TUI cannot delete a shelf or choose `--prune` per sync (it follows config).
+- Known gaps: the TUI cannot delete a shelf or choose `--prune` per sync (it follows config). The TUI
+  has no reader, search inside a book or highlights; reading is the web UI's, and the CLI and MCP
+  have the lookups (`search-in`, `highlights`, `define`).
 
 ## Conventions
 

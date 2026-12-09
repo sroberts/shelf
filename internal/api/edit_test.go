@@ -296,6 +296,81 @@ func TestShelfCreateAndDelete(t *testing.T) {
 	}
 }
 
+// The reader reports progress under the partial-MD5 of the file it holds. A
+// converted or optimized book's bytes are not the library file's, so the
+// position has to be joined back through the id the sync recorded in the
+// manifest — or the book never shows as being read.
+func TestProgressForAConvertedBookJoinsThroughTheManifest(t *testing.T) {
+	f := newRealFixture(t)
+	pdf, err := os.ReadFile(filepath.Join("..", "sync", "testdata", "text-layer.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(f.root, "paper.pdf")
+	if err := os.WriteFile(src, pdf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Scan(context.Background(), f.root, library.ScanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.db.ByPath(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Listing before the sync loads the alias map, so this also proves the
+	// job refreshes it rather than serving what was cached.
+	var before ProgressList
+	f.getJSON(t, "/v1/progress", &before)
+
+	run := waitJob(t, f, startJob(t, f, `{}`).ID)
+	if run.State != JobDone || run.Result == nil || run.Result.Failed != 0 {
+		t.Fatalf("run = %+v result %+v", run, run.Result)
+	}
+	m, err := syncpkg.LoadManifest(f.cfg.Paths.DeviceStateFile("card"), "card", "/Books")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, ok := m.ByLocalPath()[src]
+	if !ok {
+		t.Fatalf("the PDF was not synced; manifest = %+v", m.Entries)
+	}
+	// Hashed from the card, not read from the manifest: this is the id the
+	// reader will actually send.
+	onCard, err := kosync.DocumentID(filepath.Join(f.card, filepath.FromSlash(e.DevicePath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onCard == b.DocID {
+		t.Fatal("the converted copy has the library file's id; the test proves nothing")
+	}
+
+	// The reader pushes its position for the copy it holds.
+	f.svc.Progress.(fakeProgress)["reader"][onCard] = kosync.Progress{
+		Document: onCard, Percentage: 0.3, Device: "X4", Timestamp: 1700000900,
+	}
+
+	var p ProgressList
+	f.getJSON(t, "/v1/progress", &p)
+	if len(p.Books) != 1 || p.Books[0].Book.ID != b.ID || p.Books[0].Percentage != 30 {
+		t.Fatalf("progress = %+v, want the converted book at 30%%", p.Books)
+	}
+	var got Book
+	f.getJSON(t, fmt.Sprintf("/v1/books/%d", b.ID), &got)
+	if got.Reading == nil || got.Reading.Percent != 30 {
+		t.Errorf("book reading = %+v, want 30%%", got.Reading)
+	}
+
+	// Clearing the book clears the row the reader wrote, not only one under
+	// the library's own id.
+	if resp, body := f.do(t, "DELETE", fmt.Sprintf("/v1/progress/%d", b.ID), "", ""); resp.StatusCode != 204 {
+		t.Fatalf("clear: %d %s", resp.StatusCode, body)
+	}
+	if _, left := f.svc.Progress.(fakeProgress)["reader"][onCard]; left {
+		t.Error("the reader's position survived clearing the book")
+	}
+}
+
 func TestClearProgress(t *testing.T) {
 	f := newRealFixture(t)
 	b := f.book(t, "A Wizard of Earthsea")

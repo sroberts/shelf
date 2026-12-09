@@ -214,6 +214,8 @@ var cmdServe = &command{
 			StageDir: filepath.Join(cfg.Paths.Cache, "uploads"),
 			// Reader accounts: what the e-reader signs in with.
 			AccountDB: store,
+			Reader:    store,
+			DictDir:   cfg.Paths.DictDir(),
 		}
 		if aiStore != nil {
 			svc.Genres = aiStore

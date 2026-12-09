@@ -121,6 +121,13 @@ func (p Paths) ProgressFile() string { return filepath.Join(p.Data, "progress.db
 // not mean paying for them all again.
 func (p Paths) AIFile() string { return filepath.Join(p.Data, "ai.db") }
 
+// DictDir holds the WordNet files `shelf dict install` downloads.
+//
+// Under Data rather than Cache: it could be downloaded again, but only over a
+// network the host may not have when a reader looks a word up, and under
+// Outpost only the storage directory is guaranteed to persist.
+func (p Paths) DictDir() string { return filepath.Join(p.Data, "dict", "wordnet") }
+
 // MailStateFile is the cursor of the last mail message imported.
 func (p Paths) MailStateFile() string { return filepath.Join(p.Data, "mail.json") }
 

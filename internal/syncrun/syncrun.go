@@ -20,6 +20,7 @@ import (
 	"github.com/sroberts/shelf/internal/config"
 	"github.com/sroberts/shelf/internal/convert"
 	"github.com/sroberts/shelf/internal/device"
+	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
 	syncpkg "github.com/sroberts/shelf/internal/sync"
 	"github.com/sroberts/shelf/internal/target"
@@ -129,8 +130,10 @@ func (s *Session) Execute(ctx context.Context, events func(syncpkg.Event)) (*syn
 	s.executed = true
 
 	if s.Plan.IsEmpty() {
-		// Still record any manifest entries the planner decided to forget.
+		// Still record any manifest entries the planner decided to forget,
+		// and the document ids of books already in place.
 		syncpkg.ApplyDrops(s.manifest, s.Plan.Drops)
+		syncpkg.ApplyDocIDs(s.manifest, s.Plan.DocIDs)
 		return &syncpkg.Result{}, s.manifest.Save(s.manifestPath)
 	}
 
@@ -142,6 +145,7 @@ func (s *Session) Execute(ctx context.Context, events func(syncpkg.Event)) (*syn
 	})
 
 	syncpkg.ApplyDrops(s.manifest, s.Plan.Drops)
+	syncpkg.ApplyDocIDs(s.manifest, s.Plan.DocIDs)
 	s.manifest.Touch(time.Now())
 	saveErr := s.manifest.Save(s.manifestPath)
 	if execErr != nil {
@@ -157,6 +161,22 @@ func (s *Session) Execute(ctx context.Context, events func(syncpkg.Event)) (*syn
 		s.Notes = append(s.Notes, fmt.Sprintf("could not mirror state to the device: %v", err))
 	}
 	return res, nil
+}
+
+// DocAliases collects the document ids recorded in every configured device's
+// manifest, so reading progress pushed for the bytes a sync sent can be joined
+// back to the library book they came from. It reads local state only.
+func DocAliases(cfg *config.Config) kosync.Aliases {
+	return syncpkg.LoadDocAliases(ManifestPaths(cfg)...)
+}
+
+// ManifestPaths lists the local manifest of every configured device.
+func ManifestPaths(cfg *config.Config) []string {
+	paths := make([]string, 0, len(cfg.Devices))
+	for _, d := range cfg.Devices {
+		paths = append(paths, cfg.Paths.DeviceStateFile(d.Nickname))
+	}
+	return paths
 }
 
 // Candidates renders each book's device-relative destination.

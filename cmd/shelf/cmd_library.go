@@ -147,7 +147,7 @@ var cmdLs = &command{
 	},
 }
 
-func printBookTable(books []*library.Book, byDoc map[string]kosync.Progress, genres map[string]string) {
+func printBookTable(books []*library.Book, byDoc kosync.Positions, genres map[string]string) {
 	if len(books) == 0 {
 		fmt.Fprintln(os.Stderr, "no books match")
 		return

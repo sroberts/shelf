@@ -139,6 +139,9 @@ export function upload(files, onProgress) {
 
 export const coverUrl = (id) => `/v1/books/${id}/cover`;
 export const fileUrl = (id) => `/v1/books/${id}/file`;
+/** Where a book's own files (chapters, styles, images) are read from. */
+export const readBase = (id) => `/v1/books/${id}/read/`;
+export const pageUrl = (id, n) => `/v1/books/${id}/pages/${n}`;
 
 export const api = {
   me: () => request('GET', '/v1/me'),
@@ -162,6 +165,16 @@ export const api = {
   removeFromShelf: (name, id) => request('DELETE', `/v1/shelves/${seg(name)}/books/${id}`),
 
   progress: (user) => request('GET', withQuery('/v1/progress', { user })),
+
+  readInfo: (id) => request('GET', `/v1/books/${id}/read`),
+  searchBook: (id, q, limit) => request('GET', withQuery(`/v1/books/${id}/search`, { q, limit })),
+  position: (id, user) => request('GET', withQuery(`/v1/books/${id}/position`, { user })),
+  savePosition: (id, user, pos) => request('PUT', withQuery(`/v1/books/${id}/position`, { user }), { body: pos }),
+  highlights: async (id, user) => (await request('GET', withQuery(`/v1/books/${id}/highlights`, { user }))).highlights ?? [],
+  addHighlight: (id, user, h) => request('POST', withQuery(`/v1/books/${id}/highlights`, { user }), { body: h }),
+  updateHighlight: (hid, user, patch) => request('PATCH', withQuery(`/v1/highlights/${hid}`, { user }), { body: patch }),
+  deleteHighlight: (hid, user) => request('DELETE', withQuery(`/v1/highlights/${hid}`, { user })),
+  define: (word) => request('GET', withQuery('/v1/define', { word })),
   clearProgress: (id, user) => request('DELETE', withQuery(`/v1/progress/${id}`, { user })),
 
   accounts: async () => (await request('GET', '/v1/accounts')).accounts ?? [],

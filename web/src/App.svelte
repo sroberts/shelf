@@ -13,6 +13,7 @@
   import Devices from './routes/Devices.svelte';
   import About from './routes/About.svelte';
   import NotFound from './routes/NotFound.svelte';
+  import Read from './routes/Read.svelte';
 
   onMount(loadSession);
 
@@ -98,6 +99,11 @@
 
 <svelte:window onkeydown={onkey} onpointerdown={onpointer} />
 
+<!-- The reader takes the whole window: a book page has no use for the
+     library's bars, and every line of height is a line of text. -->
+{#if route.name === 'read' && !session.signedOut}
+  {#key route.params.id}<Read id={Number(route.params.id)} />{/key}
+{:else}
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="bar">
@@ -200,8 +206,9 @@
     </a>
   {/each}
 </nav>
+{/if}
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" class:over-reader={route.name === 'read'} aria-live="polite">
   {#each toasts.items as t (t.id)}
     <div class="toast {t.kind}" role={t.kind === 'error' ? 'alert' : 'status'}>
       <span>{t.message}</span>
@@ -561,16 +568,28 @@
     }
   }
 
+  /* In the reader, under its top bar: the foot of the page is text being
+     read, and the meter the message talks about stays in view. */
+  .toasts.over-reader {
+    top: calc(3.5rem + env(safe-area-inset-top));
+    bottom: auto;
+  }
+
   .toast {
     display: flex;
     align-items: center;
     gap: 0.75rem;
     justify-content: space-between;
-    background: var(--ink);
-    color: var(--ground);
+    background: var(--toast);
+    color: var(--toast-ink);
+    border: var(--layer-edge-w) solid var(--layer-edge);
     border-radius: var(--radius);
     padding: 0.6rem 0.6rem 0.6rem 1rem;
     box-shadow: var(--float);
+    /* Standalone the toast is ink, the focus colour, so a focused Undo or
+       Dismiss rings in the toast's own text colour there; under a theme the
+       toast is a raised surface and the theme's focus shows on it. */
+    --focus: var(--op-focus, var(--toast-ink));
     font-size: var(--text-meta);
     animation: toast-in var(--dur-enter) var(--ease-out);
   }
@@ -597,11 +616,14 @@
   }
 
   .toast .btn:hover {
-    background: color-mix(in srgb, var(--ground) 16%, transparent);
+    background: color-mix(in srgb, currentColor 16%, transparent);
   }
 
+  /* An error is an alarm, a danger plate (spec §18), edged in its own fill. */
   .toast.error {
     background: var(--danger-plate);
+    border-color: var(--danger-plate);
     color: var(--on-danger);
+    --focus: var(--op-focus, var(--on-danger));
   }
 </style>

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sroberts/shelf/internal/device"
+	"github.com/sroberts/shelf/internal/kosync"
 )
 
 // ManifestVersion is the schema version of the per-device state file.
@@ -54,6 +55,13 @@ type Entry struct {
 	UploadedUnix    int64  `json:"uploaded_unix"`
 	Optimized       bool   `json:"optimized,omitempty"`
 	OptimizeProfile string `json:"optimize_profile,omitempty"`
+
+	// DocID is the KOReader partial-MD5 of the bytes on the device, which is
+	// what the reader keys the progress it pushes by. After optimization or
+	// conversion it is not the library file's id, and without it a reading
+	// position could never be joined back to its book. Absent in manifests
+	// written before it was recorded; the next sync fills it in.
+	DocID string `json:"doc_id,omitempty"`
 }
 
 // NewManifest creates an empty manifest with a fresh device identity.
@@ -248,4 +256,28 @@ func NewUUIDv7() string {
 	hexed := hex.EncodeToString(b[:])
 	return fmt.Sprintf("%s-%s-%s-%s-%s",
 		hexed[0:8], hexed[8:12], hexed[12:16], hexed[16:20], hexed[20:32])
+}
+
+// LoadDocAliases reads the document ids recorded in the manifests at paths,
+// keyed by the library file each one belongs to.
+//
+// A missing or unreadable manifest contributes nothing rather than failing:
+// this feeds reading progress, which is a display nicety, and a corrupt
+// manifest is for sync to report, not for listing the library to trip over.
+func LoadDocAliases(paths ...string) kosync.Aliases {
+	out := kosync.Aliases{}
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var m Manifest
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		for _, e := range m.Entries {
+			out.Add(e.LocalPath, e.DocID)
+		}
+	}
+	return out
 }

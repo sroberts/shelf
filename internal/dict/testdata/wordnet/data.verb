@@ -1,0 +1,8 @@
+  1 Test fixture for shelf's internal/dict, in WNDB format.  
+  2 Hand-made; not WordNet data.  
+00000097 00 v 01 box 0 000 | engage in a boxing match  
+00000153 00 v 02 make 0 do 0 000 | engage in; "make love, not war"  
+00000222 00 v 01 run 0 000 | move fast by using one's feet; "Don't run--you'll be out of breath"  
+00000321 00 v 02 run_away 0 flee 0 000 | flee; take to one's heels  
+00000390 00 v 03 try 0 seek 0 attempt 0 000 | make an effort or attempt  
+00000464 00 v 01 walk 0 000 | use one's feet to advance  

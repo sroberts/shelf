@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,14 +20,21 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sroberts/shelf/internal/dict"
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
+	syncpkg "github.com/sroberts/shelf/internal/sync"
+	"github.com/sroberts/shelf/internal/syncrun"
 )
 
 // Errors the front ends map to a status or a tool error.
 var (
 	ErrNotFound   = errors.New("not found")
 	ErrBadRequest = errors.New("bad request")
+	// ErrUnavailable is a feature this server is not set up for: no progress
+	// store, or no dictionary installed. 503, so a client can say how to
+	// turn it on rather than report a failure.
+	ErrUnavailable = errors.New("unavailable")
 )
 
 func badRequest(format string, args ...any) error {
@@ -80,6 +88,25 @@ type Service struct {
 
 	// AccountDB holds reader accounts, the ones the e-reader signs in with.
 	AccountDB AccountStore
+
+	// Reader holds the web reader's positions and highlights; nil turns
+	// them off.
+	Reader ReaderStore
+	// DictDir is where `shelf dict install` puts WordNet; the reader's
+	// Define looks there.
+	DictDir string
+	dictMu  sync.Mutex
+	dict    *dict.Dict
+	// ManifestPaths lists the device manifests whose recorded document ids
+	// join the reader's progress to library books: the reader reports
+	// progress for the bytes sync sent it, which for an optimized or
+	// converted book are not the library file. Nil derives them from Sync's
+	// devices; with no Sync either, a book joins by its own id only.
+	ManifestPaths func() []string
+
+	aliasMu  sync.Mutex
+	aliases  kosync.Aliases
+	aliasSig string // the manifests' sizes and mtimes when aliases was read
 
 	// mu serialises shelf edits: each is a read-modify-write of shelves.toml.
 	mu sync.Mutex
@@ -447,8 +474,8 @@ func (s *Service) ReadingProgress(user, caller string) (*ProgressList, error) {
 	}
 	out := &ProgressList{User: who, Books: []ProgressEntry{}}
 	for _, b := range all {
-		p, ok := byDoc[b.DocID]
-		if b.DocID == "" || !ok {
+		p, ok := byDoc.For(b.DocID, b.Path)
+		if !ok {
 			continue
 		}
 		out.Books = append(out.Books, ProgressEntry{
@@ -466,9 +493,9 @@ func (s *Service) ReadingProgress(user, caller string) (*ProgressList, error) {
 // caller when the caller is a kosync account (a reader's own login), else the
 // configured default. A gateway username that is not a kosync account falls
 // through to the default rather than showing nothing.
-func (s *Service) progressFor(requested, caller string) (string, map[string]kosync.Progress) {
+func (s *Service) progressFor(requested, caller string) (string, kosync.Positions) {
 	if s.Progress == nil {
-		return "", nil
+		return "", kosync.Positions{}
 	}
 	user := kosync.NormalizeUsername(requested)
 	if user == "" && caller != "" {
@@ -480,13 +507,46 @@ func (s *Service) progressFor(requested, caller string) (string, map[string]kosy
 		user = s.DefaultUser
 	}
 	if user == "" {
-		return "", nil
+		return "", kosync.Positions{}
 	}
 	byDoc, err := s.Progress.AllProgress(user)
 	if err != nil {
-		return user, nil
+		return user, kosync.Positions{}
 	}
-	return user, byDoc
+	return user, kosync.Positions{ByDoc: byDoc, Aliases: s.docAliases()}
+}
+
+// docAliases returns the alias map, rereading the manifests only when one of
+// them has changed.
+//
+// Every book listing needs it, and parsing each device's manifest per request
+// would cost more than the listing. Keyed on each file's size and mtime
+// rather than refreshed by a hook, so a sync job finishing here and a `shelf
+// sync` run from the CLI beside the server are both picked up on the next
+// request, with nothing to wire up and nothing to forget.
+func (s *Service) docAliases() kosync.Aliases {
+	var paths []string
+	switch {
+	case s.ManifestPaths != nil:
+		paths = s.ManifestPaths()
+	case s.Sync != nil:
+		paths = syncrun.ManifestPaths(s.Sync.config())
+	}
+
+	var sig strings.Builder
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil {
+			fmt.Fprintf(&sig, "%s\x00%d\x00%d\x00", p, fi.Size(), fi.ModTime().UnixNano())
+		}
+	}
+
+	s.aliasMu.Lock()
+	defer s.aliasMu.Unlock()
+	if s.aliases == nil || s.aliasSig != sig.String() {
+		s.aliases = syncpkg.LoadDocAliases(paths...)
+		s.aliasSig = sig.String()
+	}
+	return s.aliases
 }
 
 func (s *Service) genre(sha string) (string, bool) {
@@ -518,7 +578,7 @@ func (s *Service) genreCounts() (map[string]int, error) {
 	return counts, nil
 }
 
-func (s *Service) convert(books []*library.Book, byDoc map[string]kosync.Progress) []Book {
+func (s *Service) convert(books []*library.Book, byDoc kosync.Positions) []Book {
 	out := make([]Book, 0, len(books))
 	for _, b := range books {
 		out = append(out, s.convertOne(b, byDoc))
@@ -526,7 +586,7 @@ func (s *Service) convert(books []*library.Book, byDoc map[string]kosync.Progres
 	return out
 }
 
-func (s *Service) convertOne(b *library.Book, byDoc map[string]kosync.Progress) Book {
+func (s *Service) convertOne(b *library.Book, byDoc kosync.Positions) Book {
 	out := Book{
 		ID:          b.ID,
 		Path:        s.relPath(b.Path),
@@ -549,7 +609,7 @@ func (s *Service) convertOne(b *library.Book, byDoc map[string]kosync.Progress) 
 	out.HasCover = b.HasCover()
 	out.CoverWidth, out.CoverHeight = b.CoverWidth, b.CoverHeight
 	out.Genre, _ = s.genre(b.SHA256)
-	if p, ok := byDoc[b.DocID]; ok && b.DocID != "" {
+	if p, ok := byDoc.For(b.DocID, b.Path); ok {
 		pct := p.Percentage * 100
 		out.Percent = &pct
 		out.Reading = &Reading{Percent: pct, Device: p.Device, Updated: p.Timestamp}

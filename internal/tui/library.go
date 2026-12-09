@@ -16,6 +16,7 @@ import (
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
 	syncpkg "github.com/sroberts/shelf/internal/sync"
+	"github.com/sroberts/shelf/internal/syncrun"
 )
 
 // libraryModel is the book table: the default screen and the place a push
@@ -148,11 +149,12 @@ func (m libraryModel) loadProgress() tea.Cmd {
 		if err != nil {
 			return readPctMsg{out, info}
 		}
+		// Joined through the sync manifests too: the reader reports progress
+		// under the id of the bytes it was sent, which for an optimized or
+		// converted book is not the library file's.
+		pos := kosync.Positions{ByDoc: byDoc, Aliases: syncrun.DocAliases(cfg)}
 		for _, b := range books {
-			if b.DocID == "" {
-				continue
-			}
-			if p, ok := byDoc[b.DocID]; ok {
+			if p, ok := pos.For(b.DocID, b.Path); ok {
 				out[b.Path] = p.Percentage * 100
 				info[b.Path] = readingInfo{device: p.Device, updated: p.Timestamp}
 			}

@@ -1,0 +1,13 @@
+  1 Test fixture for shelf's internal/dict, in WNDB format.  
+  2 Hand-made; not WordNet data.  
+00000097 00 n 02 aardvark 0 ant_bear 0 000 | nocturnal burrowing mammal of Africa; "the aardvark ate ants"  
+00000206 00 n 01 box 0 000 | a container with a flat base and sides  
+00000276 00 n 02 church 0 church_building 0 000 | a place for public worship  
+00000355 00 n 03 dog 0 domestic_dog 0 Canis_familiaris 0 000 | a member of the genus Canis; "the dog barked all night"; "she walked the dog; then fed it"  
+00000511 00 n 04 andiron 0 firedog 0 dog 0 dog-iron 0 000 | metal supports for logs in a fireplace  
+00000612 00 n 01 glass 0 000 | a brittle transparent solid  
+00000673 00 n 01 goose 0 000 | web-footed long-necked bird  
+00000734 00 n 02 ice_cream 0 icecream 0 000 | frozen dessert containing cream and sugar; "ice cream in a cone"; "two scoops of ice cream"  
+00000874 00 n 02 man 0 adult_male 0 000 | an adult person who is male  
+00000946 00 n 02 run 0 tally 0 000 | a score in baseball made by a runner touching all bases  
+00001041 00 n 01 zebra 0 000 | any of several fleet black-and-white striped African equines  

@@ -112,6 +112,17 @@ var routes = []route{
 	{"DELETE", "/v1/books/{id}", false, (*Server).deleteBook},
 	{"GET", "/v1/books/{id}/file", false, (*Server).getBookFile},
 	{"GET", "/v1/books/{id}/cover", false, (*Server).getCover},
+	{"GET", "/v1/books/{id}/read", false, (*Server).readInfo},
+	{"GET", "/v1/books/{id}/read/{path...}", false, (*Server).readResource},
+	{"GET", "/v1/books/{id}/pages/{n}", false, (*Server).xtcPage},
+	{"GET", "/v1/books/{id}/search", false, (*Server).searchBook},
+	{"GET", "/v1/books/{id}/position", false, (*Server).getPosition},
+	{"PUT", "/v1/books/{id}/position", false, (*Server).putPosition},
+	{"GET", "/v1/books/{id}/highlights", false, (*Server).listHighlights},
+	{"POST", "/v1/books/{id}/highlights", false, (*Server).addHighlight},
+	{"PATCH", "/v1/highlights/{hid}", false, (*Server).patchHighlight},
+	{"DELETE", "/v1/highlights/{hid}", false, (*Server).deleteHighlight},
+	{"GET", "/v1/define", false, (*Server).define},
 	{"GET", "/v1/authors", false, (*Server).listAuthors},
 	{"GET", "/v1/series", false, (*Server).listSeries},
 	{"GET", "/v1/tags", false, (*Server).listTags},
@@ -362,6 +373,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, strings.TrimPrefix(err.Error(), ErrNotFound.Error()+": "))
 	case errors.Is(err, ErrBadRequest):
 		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), ErrBadRequest.Error()+": "))
+	case errors.Is(err, ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, strings.TrimPrefix(err.Error(), ErrUnavailable.Error()+": "))
 	default:
 		s.log.ErrorContext(r.Context(), "api request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")

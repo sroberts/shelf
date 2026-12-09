@@ -39,6 +39,8 @@ type Op struct {
 	// Optimized and OptimizeProfile are carried through to the manifest entry.
 	Optimized       bool
 	OptimizeProfile string
+	// DocID is the KOReader id of the bytes sent, recorded in the manifest.
+	DocID string
 	// Reason is shown in dry-run output.
 	Reason string
 }
@@ -98,6 +100,11 @@ type LocalBook struct {
 	// which one, so the manifest can say what produced them.
 	Optimized       bool
 	OptimizeProfile string
+
+	// DocID is the KOReader partial-MD5 of the bytes that will be sent, which
+	// is the id the reader reports progress under. Empty when it could not be
+	// computed; progress for that book then joins only by the library's id.
+	DocID string
 }
 
 // upload returns the path to read bytes from.
@@ -154,6 +161,10 @@ type Plan struct {
 
 	// Drops are manifest entries to forget without touching the device.
 	Drops []string
+
+	// DocIDs are document ids to record on manifest entries without touching
+	// the device; see ApplyDocIDs.
+	DocIDs []DocIDUpdate
 
 	Unchanged  int
 	TotalBytes int64
@@ -267,6 +278,7 @@ func Build(in Input) Plan {
 						SHA256:          book.SHA256,
 						Optimized:       book.Optimized,
 						OptimizeProfile: book.OptimizeProfile,
+						DocID:           book.DocID,
 						Reason:          "repath requested",
 					})
 					neededDirs[desired.Dir()] = true
@@ -321,6 +333,15 @@ func Build(in Input) Plan {
 
 		default:
 			plan.Unchanged++
+			// The bytes on the device are exactly the ones prepared this run,
+			// so their id is known even though nothing is sent. Recording it
+			// lets a manifest written before ids were kept learn them without
+			// re-uploading a pinned book, which would clear its position.
+			if book.DocID != "" && entry.DocID != book.DocID {
+				plan.DocIDs = append(plan.DocIDs, DocIDUpdate{
+					LocalPath: book.Path, SHA256: book.SHA256, DocID: book.DocID,
+				})
+			}
 		}
 	}
 
@@ -409,6 +430,15 @@ func Build(in Input) Plan {
 	return plan
 }
 
+// DocIDUpdate records the document id of bytes already on the device.
+type DocIDUpdate struct {
+	LocalPath string
+	// SHA256 is the hash the id was computed for. The update applies only if
+	// the manifest entry still describes those bytes.
+	SHA256 string
+	DocID  string
+}
+
 // uploadOp builds an upload operation.
 func uploadOp(b LocalBook, dest device.Path, reason string) Op {
 	return Op{
@@ -420,6 +450,7 @@ func uploadOp(b LocalBook, dest device.Path, reason string) Op {
 		SHA256:          b.SHA256,
 		Optimized:       b.Optimized,
 		OptimizeProfile: b.OptimizeProfile,
+		DocID:           b.DocID,
 		Reason:          reason,
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/sroberts/shelf/internal/ai"
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
+	syncpkg "github.com/sroberts/shelf/internal/sync"
 )
 
 // parityLibrary is an isolated shelf with two indexed books, and the env and
@@ -164,6 +165,56 @@ func TestE2EProgress(t *testing.T) {
 	_, errOut, code = runShelfWithEnv(t, env, "--library", lib, "progress", "clear", "dune", "--user", "reader", "--yes")
 	if code != 1 || !strings.Contains(errOut, "nothing to clear") {
 		t.Errorf("second clear: code %d, stderr %q", code, errOut)
+	}
+}
+
+// The reader reports progress under the id of the bytes sync sent it, which
+// for an optimized or converted book is not the library file's. The CLI has to
+// join it back through the id the manifest recorded.
+func TestE2EProgressJoinsThroughTheManifest(t *testing.T) {
+	dir, lib, env := parityLibrary(t)
+	dune := indexedBook(t, dir, "Dune")
+
+	cfgDir := filepath.Join(dir, "config", "shelf")
+	os.MkdirAll(cfgDir, 0o755)
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"),
+		[]byte("[[device]]\nnickname = \"x4\"\nhost = \"192.0.2.1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := syncpkg.NewManifest("x4", "/")
+	m.Entries = []syncpkg.Entry{{LocalPath: dune.Path, DevicePath: "/Herbert/Dune.epub", DocID: "sent-bytes-id"}}
+	if err := m.Save(filepath.Join(dir, "state", "shelf", "devices", "x4.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := kosync.OpenStore(filepath.Join(dir, "data", "shelf", "progress.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PutProgress("reader", kosync.Progress{Document: "sent-bytes-id", Percentage: 0.3, Device: "X4"}); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	out, errOut, code := runShelfWithEnv(t, env, "--library", lib, "progress", "--user", "reader", "--json")
+	if code != 0 {
+		t.Fatalf("progress --json: %d %s", code, errOut)
+	}
+	rows := jsonLines(t, out)
+	if len(rows) != 1 || rows[0]["percentage"] != 30.0 {
+		t.Fatalf("progress --json = %v", rows)
+	}
+	if b, _ := rows[0]["book"].(map[string]any); b["title"] != "Dune" {
+		t.Errorf("progress entry book = %v", rows[0]["book"])
+	}
+
+	// Clearing the book removes the row the reader wrote.
+	if out, errOut, code := runShelfWithEnv(t, env, "--library", lib, "progress", "clear", "dune", "--user", "reader", "--yes"); code != 0 {
+		t.Fatalf("progress clear: %d\n%s\n%s", code, out, errOut)
+	}
+	out, _, _ = runShelfWithEnv(t, env, "--library", lib, "progress", "--user", "reader", "--json")
+	if strings.TrimSpace(out) != "" {
+		t.Errorf("progress after clearing = %q", out)
 	}
 }
 

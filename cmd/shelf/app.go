@@ -9,6 +9,7 @@ import (
 	"github.com/sroberts/shelf/internal/config"
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
+	"github.com/sroberts/shelf/internal/syncrun"
 )
 
 // app holds the lazily-initialized state shared by commands. Config and the
@@ -104,37 +105,35 @@ func (a *app) close() {
 	}
 }
 
-// progress loads reading percentages keyed by KOReader document id.
+// progress loads reading percentages, joined to books by their own KOReader
+// document id and by the ids of the bytes sync sent to each device.
 //
-// Returns nil when no kosync user is configured, which is the normal state
-// before anyone sets up sync. A missing or unreadable store is also nil rather
-// than an error: not having read anything yet should not stop you listing your
+// Returns no progress when no kosync user is configured, which is the normal
+// state before anyone sets up sync. A missing or unreadable store is also none
+// rather than an error: not having read anything yet should not stop you listing your
 // library.
-func (a *app) progress() map[string]kosync.Progress {
+func (a *app) progress() kosync.Positions {
 	cfg, err := a.config()
 	if err != nil || cfg.Kosync.User == "" {
-		return nil
+		return kosync.Positions{}
 	}
 
 	store, err := kosync.OpenStore(cfg.Paths.ProgressFile())
 	if err != nil {
-		return nil
+		return kosync.Positions{}
 	}
 	defer store.Close()
 
 	byDoc, err := store.AllProgress(cfg.Kosync.User)
 	if err != nil {
-		return nil
+		return kosync.Positions{}
 	}
-	return byDoc
+	return kosync.Positions{ByDoc: byDoc, Aliases: syncrun.DocAliases(cfg)}
 }
 
 // percentFor returns a book's read percentage, or nil when none is recorded.
-func percentFor(b *library.Book, byDoc map[string]kosync.Progress) *float64 {
-	if byDoc == nil || b.DocID == "" {
-		return nil
-	}
-	p, ok := byDoc[b.DocID]
+func percentFor(b *library.Book, pos kosync.Positions) *float64 {
+	p, ok := pos.For(b.DocID, b.Path)
 	if !ok {
 		return nil
 	}
@@ -176,9 +175,9 @@ type bookJSON struct {
 	Genre string `json:"genre,omitempty"`
 }
 
-func toJSON(b *library.Book) bookJSON { return toJSONWithProgress(b, nil) }
+func toJSON(b *library.Book) bookJSON { return toJSONWithProgress(b, kosync.Positions{}) }
 
-func toJSONWithProgress(b *library.Book, byDoc map[string]kosync.Progress) bookJSON {
+func toJSONWithProgress(b *library.Book, pos kosync.Positions) bookJSON {
 	return bookJSON{
 		ID:          b.ID,
 		Path:        b.Path,
@@ -195,7 +194,7 @@ func toJSONWithProgress(b *library.Book, byDoc map[string]kosync.Progress) bookJ
 		Tags:        b.Tags,
 		Identifiers: b.Identifiers,
 		SHA256:      b.SHA256,
-		Percent:     percentFor(b, byDoc),
+		Percent:     percentFor(b, pos),
 		Added:       b.AddedUnix,
 	}
 }

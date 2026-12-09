@@ -195,6 +195,10 @@ shelf devices add NICK --host H         Add a Wi-Fi device to config.toml
 shelf progress [--user U] [--json]      Reading positions, most recent first
 shelf progress clear BOOK... [--yes]    Forget shelf's copy of a reading position
 shelf mail [--json]                     Mail import status
+shelf dict install [--force]            Download the offline English dictionary (WordNet)
+shelf define WORD... [--json]           Look a word or phrase up in that dictionary
+shelf search-in BOOK PHRASE... [--json] Find a phrase inside an EPUB
+shelf highlights BOOK [--json]          Highlights and notes saved in the web reader
 shelf user add|ls|rm|passwd|role NAME   Manage accounts (--admin, --generate; role NAME admin|reader)
 shelf serve [--port N] [--scan]         Run the web UI, API, MCP, OPDS catalog and progress sync
 shelf skill show|install [--dir DIR]    Print or install the agent skill (SKILL.md)
@@ -210,6 +214,17 @@ shelf --no-tui                          Force CLI mode (headless)
 index id written as `id:42`. `shelf meta` and `shelf ls --json` show each book's id. Ids are
 renumbered whenever the index is rebuilt, so look one up just before using it. A bare number
 is treated as a search term, never as an id.
+
+`shelf dict install` downloads Open English WordNet once (about 10 MB, 25 MB unpacked) into
+shelf's data directory, under `dict/wordnet` (`shelf dict path` prints it), and checks it
+against a pinned SHA-256. After that `shelf define` works offline and nothing you look up
+leaves the machine. Several words are one phrase: `shelf define ice cream`. Inflected forms find
+their base, so `geese` finds `goose` and `ran` finds `run`.
+
+The web UI has a reader for EPUB, TXT and XTC books. It syncs your place with the e-reader
+through progress sync, under the reader account chosen in its settings (the one the reader signs
+in with), so pick up on either where you stopped on the other. Highlights and notes stay in
+shelf: the reader's sync protocol does not carry them.
 
 Clearing a reading position only clears shelf's copy. The reader keeps its own and sends it
 again the next time the book is open with sync on.
@@ -235,3 +250,8 @@ Search queries support bare words and field qualifiers:
 ## License
 
 MIT
+
+The dictionary that `shelf dict install` downloads is
+[Open English WordNet](https://en-word.net) 2025, by the Open English WordNet team, under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and based on Princeton WordNet 3.1.
+It is fetched from the project's GitHub release and is not distributed with shelf.

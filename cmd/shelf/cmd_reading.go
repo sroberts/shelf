@@ -15,6 +15,7 @@ import (
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
 	"github.com/sroberts/shelf/internal/mailbox"
+	"github.com/sroberts/shelf/internal/syncrun"
 )
 
 // --- progress ---
@@ -72,6 +73,11 @@ func progressList(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	pos := kosync.Positions{ByDoc: byDoc, Aliases: syncrun.DocAliases(cfg)}
 	books, err := db.All()
 	if err != nil {
 		return err
@@ -83,7 +89,7 @@ func progressList(a *app, args []string) error {
 	}
 	var entries []entry
 	for _, b := range books {
-		if p, ok := byDoc[b.DocID]; ok && b.DocID != "" {
+		if p, ok := pos.For(b.DocID, b.Path); ok {
 			entries = append(entries, entry{b, p})
 		}
 	}
@@ -93,7 +99,7 @@ func progressList(a *app, args []string) error {
 	if *asJSON {
 		for _, e := range entries {
 			if err := emitJSON(progressJSON{
-				Book:       toJSONWithProgress(e.book, byDoc),
+				Book:       toJSONWithProgress(e.book, pos),
 				Percentage: e.p.Percentage * 100,
 				Device:     e.p.Device,
 				Updated:    e.p.Timestamp,
@@ -142,13 +148,18 @@ func progressClear(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	aliases := syncrun.DocAliases(cfg)
 	var targets []*library.Book
 	for _, ref := range fs.Args() {
 		b, err := resolveBook(db, ref)
 		if err != nil {
 			return err
 		}
-		if b.DocID == "" {
+		if len(aliases.IDs(b.DocID, b.Path)) == 0 {
 			return fmt.Errorf("%s has no reading-sync document id (rescan the library)", b.DisplayTitle())
 		}
 		targets = append(targets, b)
@@ -174,7 +185,7 @@ func progressClear(a *app, args []string) error {
 	defer store.Close()
 	var missing int
 	for _, b := range targets {
-		switch err := store.DeleteProgress(who, b.DocID); {
+		switch err := kosync.DeleteProgressAll(store, who, aliases.IDs(b.DocID, b.Path)); {
 		case errors.Is(err, kosync.ErrNoProgress):
 			missing++
 			fmt.Fprintf(os.Stderr, "no position recorded for %s\n", b.DisplayTitle())

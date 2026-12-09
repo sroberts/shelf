@@ -19,8 +19,8 @@ var ErrNoCover = errors.New("cover: none found")
 
 // The XTC layout below is read off the CrossPoint firmware's own parser
 // (lib/Xtc/Xtc/XtcTypes.h and XtcParser.cpp), not a published spec, and is
-// limited to what the firmware itself reads to draw a cover: the header, the
-// first page table entry, and that page's bitmap. Where shelf's checks differ
+// limited to what the firmware itself reads to draw a page: the header, that
+// page's table entry, and its bitmap. Where shelf's checks differ
 // from the firmware's, they are stricter.
 const (
 	xtcMagic  = 0x00435458 // "XTC\0": 1-bit pages
@@ -39,47 +39,110 @@ const (
 	maxPageSide = 4096
 )
 
+// ErrPageOutOfRange is a page number the file does not have.
+var ErrPageOutOfRange = errors.New("cover: xtc page out of range")
+
 // XTC returns the first page of an XTC or XTCH file as a grayscale image.
 // The firmware uses the same page as the book's cover on its sleep screen and
 // Continue Reading card.
 func XTC(path string) (image.Image, error) {
-	f, err := os.Open(path)
+	img, err := XTCPage(path, 0)
+	if errors.Is(err, ErrPageOutOfRange) {
+		// A file with no pages has no cover; callers treat that as normal.
+		return nil, ErrNoCover
+	}
+	return img, err
+}
+
+// XTCPageCount reports how many pages an XTC or XTCH file declares.
+func XTCPageCount(path string) (int, error) {
+	f, size, err := openSized(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	n, _, err := readXTCHeader(f, size)
+	return n, err
+}
+
+// XTCPage returns page n (0-based) of an XTC or XTCH file as a grayscale
+// image. A page past the declared count is ErrPageOutOfRange.
+func XTCPage(path string, n int) (image.Image, error) {
+	f, size, err := openSized(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	return readXTC(f, fi.Size())
+	return readXTCPage(f, size, n)
 }
 
+func openSized(path string) (*os.File, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, err
+	}
+	return f, fi.Size(), nil
+}
+
+// readXTC decodes the first page, the cover.
 func readXTC(r io.ReaderAt, size int64) (image.Image, error) {
+	img, err := readXTCPage(r, size, 0)
+	if errors.Is(err, ErrPageOutOfRange) {
+		return nil, ErrNoCover
+	}
+	return img, err
+}
+
+// readXTCHeader validates the container header and returns the page count
+// and the page table's offset. The count is clamped to the entries the file
+// can actually hold, so a header claiming 65535 pages over a short table
+// cannot send a caller reading past the end.
+func readXTCHeader(r io.ReaderAt, size int64) (count int, tableOff int64, err error) {
 	var hdr [xtcHeaderSize]byte
 	if _, err := r.ReadAt(hdr[:], 0); err != nil {
-		return nil, fmt.Errorf("xtc header: %w", err)
+		return 0, 0, fmt.Errorf("xtc header: %w", err)
 	}
 	le := binary.LittleEndian
 	magic := le.Uint32(hdr[0:])
 	if magic != xtcMagic && magic != xtchMagic {
-		return nil, fmt.Errorf("xtc: not an XTC file (magic %#08x)", magic)
+		return 0, 0, fmt.Errorf("xtc: not an XTC file (magic %#08x)", magic)
 	}
-	if le.Uint16(hdr[6:]) == 0 {
-		return nil, ErrNoCover
+	count = int(le.Uint16(hdr[6:]))
+	if count == 0 {
+		return 0, 0, nil
 	}
-	tableOff := int64(le.Uint64(hdr[0x18:]))
+	tableOff = int64(le.Uint64(hdr[0x18:]))
 	if tableOff < xtcLegacyHeader || tableOff > size-pageEntrySize {
-		return nil, fmt.Errorf("xtc: page table at %d is outside the file", tableOff)
+		return 0, 0, fmt.Errorf("xtc: page table at %d is outside the file", tableOff)
 	}
+	if fit := (size - tableOff) / pageEntrySize; int64(count) > fit {
+		count = int(fit)
+	}
+	return count, tableOff, nil
+}
+
+func readXTCPage(r io.ReaderAt, size int64, n int) (image.Image, error) {
+	count, tableOff, err := readXTCHeader(r, size)
+	if err != nil {
+		return nil, err
+	}
+	if n < 0 || n >= count {
+		return nil, fmt.Errorf("%w: page %d of %d", ErrPageOutOfRange, n, count)
+	}
+	le := binary.LittleEndian
 
 	var entry [pageEntrySize]byte
-	if _, err := r.ReadAt(entry[:], tableOff); err != nil {
+	if _, err := r.ReadAt(entry[:], tableOff+int64(n)*pageEntrySize); err != nil {
 		return nil, fmt.Errorf("xtc page table: %w", err)
 	}
 	pageOff := int64(le.Uint64(entry[0:]))
 	if pageOff < 0 || pageOff > size-pageHeaderSize {
-		return nil, fmt.Errorf("xtc: first page at %d is outside the file", pageOff)
+		return nil, fmt.Errorf("xtc: page %d at %d is outside the file", n, pageOff)
 	}
 
 	var ph [pageHeaderSize]byte
@@ -91,7 +154,7 @@ func readXTC(r io.ReaderAt, size int64) (image.Image, error) {
 	pageMagic := le.Uint32(ph[0:])
 	w, h := int(le.Uint16(ph[4:])), int(le.Uint16(ph[6:]))
 	if w == 0 || h == 0 || w > maxPageSide || h > maxPageSide {
-		return nil, fmt.Errorf("xtc: first page is %dx%d", w, h)
+		return nil, fmt.Errorf("xtc: page %d is %dx%d", n, w, h)
 	}
 	var want int
 	switch pageMagic {
@@ -100,13 +163,13 @@ func readXTC(r io.ReaderAt, size int64) (image.Image, error) {
 	case xthMagic:
 		want = w * ((h + 7) / 8) * 2
 	default:
-		return nil, fmt.Errorf("xtc: first page has unknown magic %#08x", pageMagic)
+		return nil, fmt.Errorf("xtc: page %d has unknown magic %#08x", n, pageMagic)
 	}
 	if got := int(le.Uint32(ph[0x0A:])); got != want {
-		return nil, fmt.Errorf("xtc: first page declares %d bytes, a %dx%d page is %d", got, w, h, want)
+		return nil, fmt.Errorf("xtc: page %d declares %d bytes, a %dx%d page is %d", n, got, w, h, want)
 	}
 	if pageOff+pageHeaderSize+int64(want) > size {
-		return nil, errors.New("xtc: first page runs past the end of the file")
+		return nil, fmt.Errorf("xtc: page %d runs past the end of the file", n)
 	}
 	data := make([]byte, want)
 	if _, err := r.ReadAt(data, pageOff+pageHeaderSize); err != nil {

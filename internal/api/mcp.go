@@ -393,6 +393,60 @@ var tools = []tool{
 		},
 	},
 	{
+		name: "search_in_book", title: "Search inside a book", readOnly: true,
+		description: "Find a word or phrase in an EPUB's text, with a snippet and how far into the book each match is. " +
+			"Case-insensitive; inline markup and line breaks are ignored. Use it to look something up in a book: a quotation, a name, where an event happens.",
+		schema: obj(map[string]any{
+			"id":    propBookID,
+			"query": map[string]any{"type": "string", "description": "the word or phrase", "maxLength": 200},
+			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "default": 20},
+		}, "id", "query"),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
+			a, err := decode[struct {
+				ID    int64
+				Query string
+				Limit int
+			}](args)
+			if err != nil {
+				return nil, err
+			}
+			if a.Limit <= 0 {
+				a.Limit = 20
+			}
+			hits, err := svc.SearchBook(a.ID, a.Query, min(a.Limit, 500))
+			return map[string]any{"hits": hits}, err
+		},
+	},
+	{
+		name: "define_word", title: "Define a word", readOnly: true,
+		description: "Look an English word or short phrase up in the local WordNet dictionary. Inflections reduce to their base form (\"geese\" finds \"goose\"). " +
+			"Unavailable until the operator runs `shelf dict install`. Credit the attribution when you pass definitions on.",
+		schema: obj(map[string]any{"word": map[string]any{"type": "string", "maxLength": 100}}, "word"),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
+			a, err := decode[struct{ Word string }](args)
+			if err != nil {
+				return nil, err
+			}
+			return svc.Define(a.Word)
+		},
+	},
+	{
+		name: "list_highlights", title: "List highlights and notes", readOnly: true,
+		description: "Passages a reader highlighted in a book in the web reader, with their notes, in reading order. The e-reader's sync does not carry highlights, so these are only the web's.",
+		schema:      obj(map[string]any{"id": propBookID, "user": propUser}, "id"),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, user string) (any, error) {
+			a, err := decode[struct {
+				ID   int64
+				User string
+			}](args)
+			if err != nil {
+				return nil, err
+			}
+			h, err := svc.BookHighlights(a.ID, a.User, user)
+			return map[string]any{"highlights": h}, err
+		},
+	},
+	{
 		name: "update_book_metadata", title: "Edit a book's metadata",
 		description: "Change an EPUB's title, authors, series, tags and other fields, written into the file itself. " +
 			"Only the fields given change; an empty list clears authors or tags. The file does not move, so the " +

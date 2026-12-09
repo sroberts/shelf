@@ -145,6 +145,9 @@ func (s *Store) ensureSelfRegistered() error {
 	if _, err := s.db.Exec(selfRegisteredSchema); err != nil {
 		return fmt.Errorf("kosync: create schema: %w", err)
 	}
+	if err := s.ensureHighlights(); err != nil {
+		return err
+	}
 	return s.ensureAdmins()
 }
 
@@ -423,6 +426,9 @@ func (s *Store) DeleteUser(username string) error {
 	}
 	if _, err := tx.Exec(`DELETE FROM progress WHERE username = ?`, username); err != nil {
 		return fmt.Errorf("kosync: delete progress: %w", err)
+	}
+	if err := deleteUserHighlights(tx, username); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM self_registered WHERE username = ?`, username); err != nil {
 		return fmt.Errorf("kosync: delete user: %w", err)

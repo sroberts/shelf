@@ -1,0 +1,5 @@
+  1 Test fixture for shelf's internal/dict, in WNDB format.  
+  2 Hand-made; not WordNet data.  
+00000097 00 s 02 abounding 0 galore(ip) 0 000 | existing in abundance; "whiskey galore"  
+00000187 00 a 01 good 0 000 | having desirable or positive qualities  
+00000258 00 a 02 quick 0 speedy 0 000 | moving quickly  

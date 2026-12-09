@@ -13,6 +13,7 @@
   import Devices from './routes/Devices.svelte';
   import About from './routes/About.svelte';
   import NotFound from './routes/NotFound.svelte';
+  import Read from './routes/Read.svelte';
 
   onMount(loadSession);
 
@@ -98,6 +99,11 @@
 
 <svelte:window onkeydown={onkey} onpointerdown={onpointer} />
 
+<!-- The reader takes the whole window: a book page has no use for the
+     library's bars, and every line of height is a line of text. -->
+{#if route.name === 'read' && !session.signedOut}
+  {#key route.params.id}<Read id={Number(route.params.id)} />{/key}
+{:else}
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="bar">
@@ -200,8 +206,9 @@
     </a>
   {/each}
 </nav>
+{/if}
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" class:over-reader={route.name === 'read'} aria-live="polite">
   {#each toasts.items as t (t.id)}
     <div class="toast {t.kind}" role={t.kind === 'error' ? 'alert' : 'status'}>
       <span>{t.message}</span>
@@ -559,6 +566,13 @@
     .toasts {
       bottom: calc(var(--tabs) + 0.75rem + env(safe-area-inset-bottom));
     }
+  }
+
+  /* In the reader, under its top bar: the foot of the page is text being
+     read, and the meter the message talks about stays in view. */
+  .toasts.over-reader {
+    top: calc(3.5rem + env(safe-area-inset-top));
+    bottom: auto;
   }
 
   .toast {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sroberts/shelf/internal/convert"
+	"github.com/sroberts/shelf/internal/kosync"
 )
 
 // Preparing books for the planner.
@@ -224,6 +225,14 @@ func (p *Preparer) prepareOne(ctx context.Context, c Candidate) (*LocalBook, str
 			return nil, "", err
 		}
 		book.SHA256, book.Size = sum, size
+	}
+
+	// The reader keys reading progress by the partial-MD5 of the file it
+	// holds, so the id has to come from the same bytes the hash does. A
+	// failure leaves it empty rather than dropping the book: progress joining
+	// back to the library is worth less than the book reaching the device.
+	if id, err := kosync.DocumentID(book.upload()); err == nil {
+		book.DocID = id
 	}
 
 	book.RelPath = c.RelPath + destExt(format, book.UploadPath != "")

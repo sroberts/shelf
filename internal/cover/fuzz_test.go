@@ -19,3 +19,18 @@ func FuzzXTC(f *testing.F) {
 		}
 	})
 }
+
+// FuzzXTCPage extends the same promise to every page index, including ones
+// the header does not declare.
+func FuzzXTCPage(f *testing.F) {
+	white := pageRecord(xtgMagic, 8, 1, []byte{0xFF})
+	f.Add(xtcPages(white, pageRecord(xthMagic, 2, 8, []byte{0x80, 0x80, 0xC0, 0})), 1)
+	f.Add(xtcPages(white), 5)
+	f.Add(xtcPages(white, white), -1)
+	f.Fuzz(func(t *testing.T, data []byte, n int) {
+		img, err := readXTCPage(bytes.NewReader(data), int64(len(data)), n)
+		if err == nil && img.Bounds().Empty() {
+			t.Fatal("an empty page decoded without error")
+		}
+	})
+}

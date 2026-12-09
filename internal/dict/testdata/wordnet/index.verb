@@ -1,0 +1,12 @@
+  1 Test fixture for shelf's internal/dict, in WNDB format.  
+  2 Hand-made; not WordNet data.  
+attempt v 1 1 @ 1 0 00000390  
+box v 1 1 @ 1 0 00000097  
+do v 1 1 @ 1 0 00000153  
+flee v 1 1 @ 1 0 00000321  
+make v 1 1 @ 1 0 00000153  
+run v 1 1 @ 1 0 00000222  
+run_away v 1 1 @ 1 0 00000321  
+seek v 1 1 @ 1 0 00000390  
+try v 1 1 @ 1 0 00000390  
+walk v 1 1 @ 1 0 00000464  

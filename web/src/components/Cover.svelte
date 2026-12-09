@@ -16,10 +16,14 @@
   // A real cover keeps its own shape: a PDF scan or an XTC page (3:5) is not
   // a 2:3 paperback, and cropping it to one cuts off part of the cover. The
   // clamp keeps an odd image from flattening or overflowing the plinth.
-  let ratio = $state(null);
+  const shape = (w, h) => (w > 0 && h > 0 ? Math.min(0.8, Math.max(0.62, w / h)) : null);
+  // The API sends the cover's size, so the slot has the cover's shape before
+  // the image arrives and nothing around it moves when it lands. A cover
+  // indexed before sizes were kept is measured on load instead.
+  let measured = $state(null);
+  const ratio = $derived(shape(book.cover_width, book.cover_height) ?? measured);
   function measure(img) {
-    const { naturalWidth: w, naturalHeight: h } = img;
-    if (w > 0 && h > 0) ratio = Math.min(0.8, Math.max(0.62, w / h));
+    measured = shape(img.naturalWidth, img.naturalHeight);
     loaded = true;
   }
   // A cover from the browser's cache can finish before the load handler is
@@ -38,8 +42,11 @@
   {:else}
     <div class="plate {palette.layout}" aria-hidden="true">
       <span class="title">{book.title}</span>
-      <span class="rule"></span>
-      <span class="author">{authors(book.authors)}</span>
+      <!-- A book with no author gets its title alone, not "Unknown author". -->
+      {#if authors(book.authors, '')}
+        <span class="rule"></span>
+        <span class="author">{authors(book.authors, '')}</span>
+      {/if}
     </div>
   {/if}
 </div>

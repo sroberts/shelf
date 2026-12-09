@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import { ArrowLeft, Trash2, TabletSmartphone, X } from '@lucide/svelte';
   import { api } from '../lib/api.js';
   import { toast } from '../lib/session.svelte.js';
@@ -30,12 +31,43 @@
     load();
   });
 
+  let books = $state(/** @type {HTMLElement | null} */ (null));
+  let heading = $state(/** @type {HTMLElement | null} */ (null));
+
+  // Keyboard focus would otherwise fall to the page when its button goes:
+  // it moves to the book that took the removed one's place, or the one
+  // before it, or the heading when the shelf is empty.
+  async function focusTakeOff(i) {
+    await tick();
+    const buttons = books?.querySelectorAll('.take-off') ?? [];
+    const next = buttons[Math.min(i, buttons.length - 1)];
+    if (next instanceof HTMLElement) next.focus();
+    else heading?.focus();
+  }
+
   async function remove(book) {
+    const at = shelf.contents.findIndex((b) => b.id === book.id);
     try {
       await api.removeFromShelf(name, book.id);
       shelf.contents = shelf.contents.filter((b) => b.id !== book.id);
       shelf.books = shelf.contents.length;
-      toast(`Took ${book.title} off ${name}.`);
+      focusTakeOff(at);
+      toast(`Took ${book.title} off ${name}.`, 'info', { label: 'Undo', run: () => putBack(book, at) });
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  // Undo puts the book back where it was, not at the end.
+  async function putBack(book, at) {
+    try {
+      await api.addToShelf(name, [book.id]);
+      if (!shelf.contents.some((b) => b.id === book.id)) {
+        shelf.contents.splice(Math.min(at, shelf.contents.length), 0, book);
+        shelf.books = shelf.contents.length;
+      }
+      focusTakeOff(at);
+      toast(`Put ${book.title} back on ${name}.`);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -61,7 +93,7 @@
   <header class="head">
     <div>
       <p class="kind muted">{shelf.kind === 'query' ? 'Saved search' : 'Hand-picked shelf'}</p>
-      <h1>{shelf.name}</h1>
+      <h1 tabindex="-1" bind:this={heading}>{shelf.name}</h1>
       <p class="muted small">
         {shelf.books} {shelf.books === 1 ? 'book' : 'books'} · {bytes(size)}
         {#if shelf.kind === 'query'}{' · '}<code>{shelf.query}</code>{/if}
@@ -86,11 +118,13 @@
       {/if}
     </Empty>
   {:else}
-    <div class="books">
+    <div class="books" bind:this={books}>
       {#if shelf.kind === 'manual'}
         <BookGrid books={shelf.contents} {view}>
           {#snippet actions(book)}
-            <button class="btn small ghost take-off" onclick={() => remove(book)} aria-label="Take {book.title} off this shelf"><X size={14} /> Take off</button>
+            <!-- The visible words start the accessible name (WCAG 2.5.3), and
+                 the title says which book. -->
+            <button class="btn small ghost take-off" onclick={() => remove(book)}><X size={14} /> Take off<span class="visually-hidden"> {book.title}</span></button>
           {/snippet}
         </BookGrid>
       {:else}

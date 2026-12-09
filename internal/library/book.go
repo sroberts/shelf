@@ -1,10 +1,14 @@
 package library
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg" // stored covers are JPEG, or PNG in older indexes
+	_ "image/png"
 	"os"
 	"path/filepath"
 	"sort"
@@ -81,7 +85,11 @@ type Book struct {
 	// CoverType is the stored cover's media type, or empty when the book has
 	// none. Reads fill it from the blob's first bytes without loading the rest.
 	CoverType string
-	MetaJSON  string
+	// CoverWidth and CoverHeight are the stored cover's pixel size, zero when
+	// there is none. Filled on read; Upsert takes them from Cover.
+	CoverWidth  int
+	CoverHeight int
+	MetaJSON    string
 }
 
 // HasCover reports whether the index holds a cover for the book.
@@ -145,8 +153,8 @@ func upsertTx(tx *sql.Tx, b *Book) error {
 	const q = `
 INSERT INTO books (sha256, doc_id, path, size, mtime_unix, format, title, author_sort, authors,
                    series, series_index, language, publisher, pubdate, identifiers,
-                   added_unix, cover_blob, meta_json, tags_flat)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   added_unix, cover_blob, cover_w, cover_h, meta_json, tags_flat)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(path) DO UPDATE SET
   sha256=excluded.sha256, doc_id=excluded.doc_id, size=excluded.size, mtime_unix=excluded.mtime_unix,
   format=excluded.format, title=excluded.title, author_sort=excluded.author_sort,
@@ -162,14 +170,19 @@ ON CONFLICT(path) DO UPDATE SET
   -- was, so books.sha256 is the old hash.)
   cover_blob=CASE WHEN excluded.cover_blob IS NOT NULL THEN excluded.cover_blob
                   WHEN excluded.sha256 = books.sha256 THEN books.cover_blob END,
+  cover_w=CASE WHEN excluded.cover_blob IS NOT NULL THEN excluded.cover_w
+               WHEN excluded.sha256 = books.sha256 THEN books.cover_w END,
+  cover_h=CASE WHEN excluded.cover_blob IS NOT NULL THEN excluded.cover_h
+               WHEN excluded.sha256 = books.sha256 THEN books.cover_h END,
   meta_json=excluded.meta_json, tags_flat=excluded.tags_flat
 RETURNING id`
 
+	w, h := coverSize(b.Cover)
 	var id int64
 	err = tx.QueryRow(q,
 		b.SHA256, b.DocID, b.Path, b.Size, b.MTimeUnix, string(b.Format), b.Title, b.AuthorSort, authors,
 		b.Series, b.SeriesIndex, b.Language, b.Publisher, b.PubDate, identifiers,
-		b.AddedUnix, b.Cover, b.MetaJSON, strings.Join(tags, " "),
+		b.AddedUnix, b.Cover, nullSize(w), nullSize(h), b.MetaJSON, strings.Join(tags, " "),
 	).Scan(&id)
 	if err != nil {
 		return fmt.Errorf("upsert %s: %w", b.Path, err)
@@ -315,7 +328,9 @@ func (db *DB) setCover(path string, cover []byte) error {
 	if cover == nil {
 		cover = []byte{}
 	}
-	if _, err := db.sql.Exec(`UPDATE books SET cover_blob = ? WHERE path = ?`, cover, NormalizePath(path)); err != nil {
+	w, h := coverSize(cover)
+	if _, err := db.sql.Exec(`UPDATE books SET cover_blob = ?, cover_w = ?, cover_h = ? WHERE path = ?`,
+		cover, nullSize(w), nullSize(h), NormalizePath(path)); err != nil {
 		return fmt.Errorf("store cover for %s: %w", path, err)
 	}
 	return nil
@@ -323,7 +338,28 @@ func (db *DB) setCover(path string, cover []byte) error {
 
 const bookColumns = `id, sha256, doc_id, path, size, mtime_unix, format, title, author_sort, authors,
  series, series_index, language, publisher, pubdate, identifiers, added_unix, ` + coverTypeColumn + `,
- meta_json, tags_flat`
+ cover_w, cover_h, meta_json, tags_flat`
+
+// coverSize reads a cover's pixel size from its header, or zeros when there
+// is no cover or it cannot be read.
+func coverSize(cover []byte) (w, h int) {
+	if len(cover) == 0 {
+		return 0, 0
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(cover))
+	if err != nil {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
+}
+
+// nullSize stores an unknown size as NULL rather than zero.
+func nullSize(n int) any {
+	if n <= 0 {
+		return nil
+	}
+	return n
+}
 
 // coverTypeColumn sniffs a cover's type in SQL, so a listing never carries
 // cover bytes into Go. Older indexes hold PNG thumbnails and newer ones JPEG,
@@ -388,12 +424,13 @@ func scanBook(rows *sql.Rows) (*Book, error) {
 		title, authorSort, authors, series, language        sql.NullString
 		publisher, pubdate, identifiers, metaJSON, tagsFlat sql.NullString
 		seriesIndex                                         sql.NullFloat64
+		coverW, coverH                                      sql.NullInt64
 	)
 
 	if err := rows.Scan(
 		&b.ID, &b.SHA256, &docID, &b.Path, &b.Size, &b.MTimeUnix, &format, &title, &authorSort, &authors,
 		&series, &seriesIndex, &language, &publisher, &pubdate, &identifiers, &b.AddedUnix,
-		&b.CoverType, &metaJSON, &tagsFlat,
+		&b.CoverType, &coverW, &coverH, &metaJSON, &tagsFlat,
 	); err != nil {
 		return nil, fmt.Errorf("scan book row: %w", err)
 	}
@@ -408,6 +445,9 @@ func scanBook(rows *sql.Rows) (*Book, error) {
 	b.Publisher = publisher.String
 	b.PubDate = pubdate.String
 	b.MetaJSON = metaJSON.String
+	if b.CoverType != "" {
+		b.CoverWidth, b.CoverHeight = int(coverW.Int64), int(coverH.Int64)
+	}
 
 	if err := unmarshalSlice(authors.String, &b.Authors); err != nil {
 		return nil, err

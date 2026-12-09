@@ -22,15 +22,18 @@
   });
   const duplicated = (b) => (copies.get(b.sha256) ?? 0) > 1;
 
-  // What the list's author line adds after the authors. EPUB is the default
-  // and goes unsaid, as in the grid.
-  function facts(b) {
-    const out = [];
-    if (b.series) out.push(seriesLabel(b.series, b.series_index));
+  // A card's byline: the authors, then the format when it is not EPUB, the
+  // default that goes unsaid. A book without authors says nothing rather than
+  // "Unknown author", which repeated down every PDF and XTC; the format alone
+  // is enough. The list adds series and year.
+  function byline(b, list = false) {
+    const out = [authors(b.authors, '')];
+    if (list && b.series) out.push(seriesLabel(b.series, b.series_index));
     if (b.format !== 'epub') out.push(b.format.toUpperCase());
-    if (b.pubdate) out.push(year(b.pubdate));
-    return out;
+    if (list && b.pubdate) out.push(year(b.pubdate));
+    return out.filter(Boolean).join(' · ');
   }
+  const hasAuthors = (b) => (b.authors || []).some(Boolean);
 </script>
 
 <!-- The folder is what gets cut short, never the file name: copies of one
@@ -59,7 +62,9 @@
           </span>
           <span class="title">{book.title}</span>
           <span class="by-row">
-            <span class="by"><span class="visually-hidden">, by </span>{authors(book.authors)}{#if book.format !== 'epub'}{' · '}{book.format.toUpperCase()}{/if}</span>
+            <!-- Several authors may take two lines: one cut the second author
+                 off with no sign there was one. -->
+            <span class="by" class:several={(book.authors?.length ?? 0) > 1}>{#if byline(book)}<span class="visually-hidden">{hasAuthors(book) ? ', by ' : ', '}</span>{byline(book)}{/if}</span>
             {#if book.percent_read !== undefined}<span class="pct-label">{percent(book.percent_read)}<span class="visually-hidden"> read</span></span>{/if}
           </span>
           {#if duplicated(book)}{@render path(book)}{/if}
@@ -76,7 +81,7 @@
           <span class="thumb"><Cover {book} /></span>
           <span class="main">
             <span class="title">{book.title}</span>
-            <span class="by"><span class="visually-hidden">, by </span>{[authors(book.authors), ...facts(book)].join(' · ')}</span>
+            <span class="by">{#if byline(book, true)}<span class="visually-hidden">{hasAuthors(book) ? ', by ' : ', '}</span>{byline(book, true)}{/if}</span>
             {#if duplicated(book)}{@render path(book)}{/if}
           </span>
           <span class="meta">
@@ -113,7 +118,15 @@
   /* A flex column, not a grid: WebKit (every iPad browser) sized the grid's
      title row too short beside the aspect-ratio tile, so the line-clamped title
      was clipped under the author line. */
+  /* A dark plinth sits only a few steps off the page, so a mix of its two
+     surfaces that reads in light barely registered in dark: dark lifts
+     toward the ink instead. */
   .card {
+    --tile-hover: light-dark(
+      color-mix(in srgb, var(--tile) 55%, var(--tile-2)),
+      color-mix(in srgb, var(--tile-2) 90%, var(--ink))
+    );
+    --tile-press: light-dark(var(--tile-2), color-mix(in srgb, var(--tile-2) 84%, var(--ink)));
     display: flex;
     flex-direction: column;
     gap: 0.15rem;
@@ -151,7 +164,7 @@
      tapped card would otherwise stay lifted after going back. */
   @media (hover: hover) {
     .card:hover .tile {
-      background: color-mix(in srgb, var(--tile) 70%, var(--tile-2));
+      background: var(--tile-hover);
     }
 
     .card:hover .book {
@@ -207,6 +220,11 @@
     overflow: hidden;
   }
 
+  .card .by.several {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
   .path {
     display: flex;
     min-width: 0;
@@ -234,7 +252,7 @@
      loads. */
   @media (hover: none) {
     .card:active .tile {
-      background: color-mix(in srgb, var(--tile) 60%, var(--tile-2));
+      background: var(--tile-press);
     }
 
     .line:active {
@@ -269,7 +287,14 @@
     margin-top: 0.5rem;
   }
 
-  /* The list is the dense view: one aligned row per book. */
+  /* The list is the dense view: one aligned row per book. A list, not a
+     table: sorting is the toolbar's, and its columns are only progress and
+     size. Capped, so a wide window does not stretch each row into a long
+     empty gap between the title and its numbers. */
+  .list {
+    max-width: 60rem;
+  }
+
   .list li {
     display: flex;
     align-items: center;

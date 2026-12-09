@@ -112,9 +112,14 @@ type Book struct {
 	AddedUnix   int64             `json:"added_unix"`
 	Description string            `json:"description,omitempty"`
 	HasCover    bool              `json:"has_cover"`
-	Genre       string            `json:"genre,omitempty"`
-	Percent     *float64          `json:"percent_read,omitempty"`
-	Reading     *Reading          `json:"reading,omitempty"`
+	// The cover's pixel size, so a client can lay it out at its own shape
+	// before the image arrives. Absent when there is no cover, or for a cover
+	// indexed before the size was recorded.
+	CoverWidth  int      `json:"cover_width,omitempty"`
+	CoverHeight int      `json:"cover_height,omitempty"`
+	Genre       string   `json:"genre,omitempty"`
+	Percent     *float64 `json:"percent_read,omitempty"`
+	Reading     *Reading `json:"reading,omitempty"`
 	// InLibrary says whether the file is inside the library folder, which is
 	// what decides whether it can be deleted from here. Set only on a single
 	// book: the check resolves symlinks, which is cheap once and not for
@@ -542,6 +547,7 @@ func (s *Service) convertOne(b *library.Book, byDoc map[string]kosync.Progress) 
 	}
 	out.Description = description(b.MetaJSON)
 	out.HasCover = b.HasCover()
+	out.CoverWidth, out.CoverHeight = b.CoverWidth, b.CoverHeight
 	out.Genre, _ = s.genre(b.SHA256)
 	if p, ok := byDoc[b.DocID]; ok && b.DocID != "" {
 		pct := p.Percentage * 100

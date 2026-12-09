@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+### Added
+- Taking a book off a shelf can be undone from the message that confirms it, and puts the book back where it was.
+- Books in the API carry `cover_width` and `cover_height`, the stored cover's size.
+
+### Changed
+- A cover is drawn at its own shape from the start, so nothing around it moves when the image arrives.
+- A book without an author no longer says "Unknown author" on its card, list row or stand-in cover; a PDF or XTC shows its format alone. The book page still says it.
+- A card with several authors gives them two lines, so a second author is not cut off unseen.
+- The library's list view is capped in width on a wide screen rather than stretching each row.
+- Hovering a book in dark mode visibly lightens its plinth.
+- The index migrates in place to record cover sizes, rather than being rebuilt: shelves and covers are kept, and nothing is rescanned.
+
+### Fixed
+- After "Take off" on a shelf, keyboard focus moves to the next book's button rather than being lost, and the button's accessible name starts with its visible words.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

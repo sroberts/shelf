@@ -4,7 +4,7 @@
   import { api, readBase, pageUrl, fileUrl } from '../lib/api.js';
   import { toast } from '../lib/session.svelte.js';
   import { bookPath } from '../lib/routes.js';
-  import { PageView, HIGHLIGHT_COLORS } from '../lib/reader/view.js';
+  import { PageView, HIGHLIGHT_COLORS, SWATCHES } from '../lib/reader/view.js';
   import { bookFraction, locate, choose } from '../lib/reader/progress.js';
   import { parse, format } from '../lib/reader/xpointer.js';
   import Loading from '../components/Loading.svelte';
@@ -38,7 +38,10 @@
   let searching = $state(false);
   let searchMark = $state(/** @type {null | {start: string, end: string}} */ (null));
 
-  const defaults = { fontScale: 1, lineHeight: null, font: 'publisher', theme: 'light', margin: 32 };
+  // The page follows the app's light or dark (the device's, or the Outpost
+  // theme's mode) unless the reader picks one: opening a book at night must
+  // not flash a white page after a black library.
+  const defaults = { fontScale: 1, lineHeight: null, font: 'publisher', theme: 'auto', margin: 32 };
   let settings = $state({ ...defaults, ...safeJSON(localStorage.getItem('shelf.reader.settings')) });
 
   /** @type {HTMLIFrameElement} */
@@ -49,8 +52,65 @@
   let view;
   let textChunks = /** @type {string[]} */ ([]);
 
+  let appDark = $state(false);
+  function readAppMode() {
+    const cs = getComputedStyle(document.documentElement).colorScheme;
+    appDark = cs.includes('dark') && !cs.includes('light') ? true : cs.includes('light') && !cs.includes('dark') ? false : matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  const theme = $derived(settings.theme === 'auto' ? (appDark ? 'dark' : 'light') : settings.theme);
+  /** The settings as the page view takes them: the theme resolved. */
+  const viewSettings = () => ({ ...$state.snapshot(settings), theme });
+
+  // The toolbar button that opened the panel, which takes focus back when
+  // the panel closes.
+  let opener = /** @type {HTMLElement | null} */ (null);
+  async function togglePanel(name, e) {
+    if (panel === name) return closePanel();
+    opener = e?.currentTarget ?? document.querySelector(`[data-panel="${name}"]`);
+    panel = name;
+    await tick();
+    // Into the panel, so Tab does not first walk the page behind it. The
+    // contents start at the chapter being read.
+    const target = /** @type {HTMLElement | null} */ (
+      document.querySelector('.panel .link.current') ?? document.querySelector('.panel input, .panel select, .panel .link, .panel .hit, .panel .quote, .panel [role="radio"]')
+    );
+    target?.scrollIntoView({ block: 'nearest' });
+    target?.focus();
+  }
+  async function closePanel() {
+    panel = null;
+    await tick();
+    opener?.focus();
+  }
+
+  let popWidth = $state(0);
+
+  // From the keyboard, possibly from inside the book's frame: the field
+  // takes focus here, in the page, or typing would go nowhere.
+  async function openSearch() {
+    opener = /** @type {HTMLElement | null} */ (document.querySelector('[aria-label="Search in this book"]'));
+    panel = 'search';
+    await tick();
+    /** @type {HTMLInputElement | null} */ (document.querySelector('.search input'))?.focus();
+  }
+
+  // The page scheme reaches the toasts too, which live outside the reader.
+  $effect(() => {
+    document.documentElement.dataset.readerScheme = theme === 'dark' ? 'dark' : 'light';
+    return () => delete document.documentElement.dataset.readerScheme;
+  });
+
   const isXTC = $derived(info?.format === 'xtc');
-  const fraction = $derived(isXTC ? (info.pages > 1 ? page / (info.pages - 1) : 0) : bookFraction(spine.map((s) => s.size), index, pages > 1 ? page / (pages - 1) : 0));
+  const atEnd = $derived(isXTC ? page >= (info?.pages ?? 1) - 1 : index >= spine.length - 1 && page >= pages - 1);
+  const atStart = $derived(page === 0 && (isXTC || index === 0));
+  // A book that fits on one page is all read once it is open: 100%, not 0%.
+  const fraction = $derived(
+    isXTC
+      ? (info.pages > 1 ? page / (info.pages - 1) : 1)
+      : spine.length === 1 && pages <= 1
+        ? 1
+        : bookFraction(spine.map((s) => s.size), index, pages > 1 ? page / (pages - 1) : 0),
+  );
   const chapterTitle = $derived(titleFor(info?.toc ?? [], spine[index]?.path));
 
   function safeJSON(s) {
@@ -68,6 +128,13 @@
   };
 
   onMount(() => {
+    readAppMode();
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const onMode = () => {
+      readAppMode();
+      if (view?.doc) view.relayout(viewSettings());
+    };
+    mq.addEventListener('change', onMode);
     load();
     // relayout reports back through onRelayout, which updates the page count
     // and records the place.
@@ -78,6 +145,7 @@
     window.addEventListener('pagehide', away);
     return () => {
       ro.disconnect();
+      mq.removeEventListener('change', onMode);
       document.removeEventListener('visibilitychange', away);
       window.removeEventListener('pagehide', away);
       flush(true);
@@ -138,9 +206,16 @@
     const pick = choose(local && { percentage: local.percentage ?? 0, timestamp: local.timestamp ?? 0 }, remote && { ...remote, web: remote.device_id === 'shelf-web' });
     if (pick === 'remote') {
       await goToRemote(remote);
-      if (local && !remote.web && remote.device_id !== 'shelf-web') {
-        toast(`Opened where you left off on ${remote.device || 'your reader'} (${Math.round(remote.percentage * 100)}%).`, 'info', {
-          label: 'Go back',
+      // Said only when it moved the reader somewhere new, and in shelf's own
+      // terms (the chapter, or the meter's %), not the device's percentage,
+      // which the device computes its own way and would disagree with the
+      // meter right under it.
+      await tick();
+      const moved = local && Math.abs(fraction - (local.percentage ?? 0)) >= 0.01;
+      if (moved && !remote.web && remote.device_id !== 'shelf-web') {
+        const where = chapterTitle ? `in “${chapterTitle.replace(/^\d+\.\s*/, '')}”` : `at ${pct}%`;
+        toast(`Opened where you left off on ${remote.device || 'your reader'}, ${where}.`, 'info', {
+          label: `Back to ${Math.round((local.percentage ?? 0) * 100)}%`,
           run: () => goToLocal(local),
         });
       }
@@ -221,7 +296,7 @@
         shown = i;
         if (seq !== opening) return false;
         index = i;
-        view.layout(settings);
+        view.layout(viewSettings());
       }
       if (seq !== opening) return false;
       view.goTo(p < 0 ? view.pages + p : p);
@@ -249,6 +324,8 @@
   async function next() {
     if (isXTC) return showPage(page + 1);
     if (busy || !view) return;
+    // A search mark is for the page it was found on.
+    searchMark = null;
     if (view.page < view.pages - 1) {
       view.goTo(view.page + 1);
       afterTurn();
@@ -260,6 +337,7 @@
   async function prev() {
     if (isXTC) return showPage(page - 1);
     if (busy || !view) return;
+    searchMark = null;
     if (view.page > 0) {
       view.goTo(view.page - 1);
       afterTurn();
@@ -275,7 +353,26 @@
   }
 
   function key(e) {
+    // Escape closes the note even while its field has the cursor.
+    if (e.key === 'Escape' && noteFor) {
+      noteFor = null;
+      return;
+    }
+    // And a panel, from its search field or select too.
+    if (e.key === 'Escape' && panel && !definition) {
+      closePanel();
+      return;
+    }
     if (e.defaultPrevented || e.target?.closest?.('input, textarea, select')) return;
+    if (e.key === '/' && !isXTC) {
+      e.preventDefault();
+      openSearch();
+      return;
+    }
+    if (e.key === 't' && !isXTC && info?.toc?.length && !e.metaKey && !e.ctrlKey) {
+      togglePanel('toc');
+      return;
+    }
     // Space on a focused control presses it; it must not also turn the page.
     if (e.key === ' ' && e.target?.closest?.('button, a[href], [role="radio"]')) return;
     if (['ArrowRight', 'PageDown', ' '].includes(e.key)) {
@@ -286,14 +383,13 @@
       prev();
     } else if (e.key === 'Escape') {
       if (definition) definition = null;
-      else if (noteFor) noteFor = null;
-      else if (panel) panel = null;
+      else if (panel) closePanel();
       else chrome = !chrome;
     }
   }
 
   function toggleChrome() {
-    if (panel) panel = null;
+    if (panel) closePanel();
     else chrome = !chrome;
   }
 
@@ -380,6 +476,8 @@
     panel = null;
     if (!(await openSpine(i, 0))) return;
     if (t.fragment && view.goToId(t.fragment)) afterTurn();
+    // Arrows then turn this book's pages, not nothing.
+    frame?.focus();
   }
 
   // ---- search ----
@@ -412,6 +510,7 @@
     if (!(await openSpine(h.spine, 0))) return;
     view.goToPointer(h.pointer);
     afterTurn();
+    frame?.focus();
   }
 
   // ---- highlights, notes, dictionary ----
@@ -484,10 +583,14 @@
     if (!(await openSpine(p.fragment - 1, 0))) return;
     view.goToPointer(h.start);
     afterTurn();
+    frame?.focus();
   }
 
   // One word, or a short phrase WordNet may hold ("ice cream").
-  const definable = $derived(selection && selection.text.length <= 40 && selection.text.split(/\s+/).length <= 3);
+  // Once the server says there is no dictionary, Define stops being offered
+  // for this visit rather than being a dead end on every selection.
+  let noDictionary = $state(false);
+  const definable = $derived(!noDictionary && selection && selection.text.length <= 40 && selection.text.split(/\s+/).length <= 3);
 
   async function define() {
     const word = selection.text.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
@@ -496,6 +599,7 @@
     try {
       definition = { word, result: await api.define(word) };
     } catch (err) {
+      if (err.status === 503) noDictionary = true;
       definition = { word, error: err.status === 503 ? 'install' : err.message };
     }
   }
@@ -517,7 +621,7 @@
     settings = { ...settings, [k]: v };
     localStorage.setItem('shelf.reader.settings', JSON.stringify(settings));
     if (view?.doc) {
-      view.relayout($state.snapshot(settings));
+      view.relayout(viewSettings());
       afterTurn();
     }
   }
@@ -592,7 +696,10 @@
     if (!selection || !frame) return null;
     const f = frame.getBoundingClientRect();
     const r = selection.rect;
-    const x = Math.min(Math.max(f.left + r.left + r.width / 2, 140), window.innerWidth - 140);
+    // Clamped by the toolbar's measured width, so it never runs off a
+    // phone's edge.
+    const half = (popWidth || 340) / 2 + 8;
+    const x = Math.min(Math.max(f.left + r.left + r.width / 2, half), window.innerWidth - half);
     const above = f.top + r.top > 80;
     return { x, y: above ? f.top + r.top - 10 : f.top + r.bottom + 10, above };
   });
@@ -602,22 +709,24 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="reader theme-{settings.theme}" class:chrome>
-  <header class="top">
-    <a class="btn ghost icon" href={bookPath(id)} aria-label="Close the book"><ArrowLeft size={20} /></a>
+<div class="reader theme-{theme} page-scheme-{theme === 'dark' ? 'dark' : 'light'}" class:chrome>
+  <!-- Hidden bars are inert, so a keyboard cannot land on a button it
+       cannot see. -->
+  <header class="top" inert={!chrome}>
+    <a class="btn ghost icon" href={bookPath(id)} aria-label="Close the book" title="Close the book"><ArrowLeft size={20} /></a>
     <div class="where">
       <span class="book-title">{info?.title ?? ''}</span>
       {#if chapterTitle}<span class="chapter">{chapterTitle}</span>{/if}
     </div>
     <div class="tools">
       {#if !isXTC && info?.toc?.length}
-        <button class="btn ghost icon" aria-label="Contents" aria-pressed={panel === 'toc'} onclick={() => (panel = panel === 'toc' ? null : 'toc')}><List size={20} /></button>
+        <button class="btn ghost icon" data-panel="toc" aria-label="Contents" title="Contents (t)" aria-pressed={panel === 'toc'} onclick={(e) => togglePanel('toc', e)}><List size={20} /></button>
       {/if}
       {#if !isXTC}
-        <button class="btn ghost icon" aria-label="Search in this book" aria-pressed={panel === 'search'} onclick={() => (panel = panel === 'search' ? null : 'search')}><Search size={19} /></button>
-        <button class="btn ghost icon" aria-label="Highlights and notes" aria-pressed={panel === 'highlights'} onclick={() => (panel = panel === 'highlights' ? null : 'highlights')}><Highlighter size={19} /></button>
+        <button class="btn ghost icon" data-panel="search" aria-label="Search in this book" title="Search in this book (/)" aria-pressed={panel === 'search'} onclick={(e) => togglePanel('search', e)}><Search size={19} /></button>
+        <button class="btn ghost icon" data-panel="highlights" aria-label="Highlights and notes" title="Highlights and notes" aria-pressed={panel === 'highlights'} onclick={(e) => togglePanel('highlights', e)}><Highlighter size={19} /></button>
       {/if}
-      <button class="btn ghost icon" aria-label="Reading settings" aria-pressed={panel === 'settings'} onclick={() => (panel = panel === 'settings' ? null : 'settings')}><Type size={19} /></button>
+      <button class="btn ghost icon" data-panel="settings" aria-label="Reading settings" title="Reading settings" aria-pressed={panel === 'settings'} onclick={(e) => togglePanel('settings', e)}><Type size={19} /></button>
     </div>
   </header>
 
@@ -636,20 +745,20 @@
     {#if busy && !error}<div class="busy"><Loading /></div>{/if}
   </div>
 
-  <footer class="bottom">
-    <button class="btn ghost icon" aria-label="Previous page" onclick={prev} disabled={busy}><ChevronLeft size={20} /></button>
+  <footer class="bottom" inert={!chrome}>
+    <button class="btn ghost icon" aria-label="Previous page" title="Previous page (Left arrow)" onclick={prev} disabled={busy || atStart}><ChevronLeft size={20} /></button>
     <div class="meter" role="group" aria-label="Progress">
       <div class="track" aria-hidden="true"><div class="fill" style:width="{fraction * 100}%"></div></div>
-      <span class="small">{isXTC ? `Page ${page + 1} of ${info?.pages ?? 1}` : `${pages > 1 ? `${page + 1} of ${pages} in this chapter · ` : ''}${pct}%`}</span>
+      <span class="small">{atEnd && info ? 'The end' : isXTC ? `Page ${page + 1} of ${info?.pages ?? 1}` : `${pages > 1 ? `${page + 1} of ${pages} in this chapter · ` : ''}${pct}%`}</span>
     </div>
-    <button class="btn ghost icon" aria-label="Next page" onclick={next} disabled={busy}><ChevronRight size={20} /></button>
+    <button class="btn ghost icon" aria-label="Next page" title="Next page (Right arrow)" onclick={next} disabled={busy || atEnd}><ChevronRight size={20} /></button>
   </footer>
 
   {#if panel}
     <aside class="panel" aria-label={{ toc: 'Contents', search: 'Search in this book', highlights: 'Highlights and notes', settings: 'Reading settings' }[panel]}>
       <div class="panel-head">
-        <h2>{{ toc: 'Contents', search: 'Search', highlights: 'Highlights', settings: 'Reading' }[panel]}</h2>
-        <button class="btn ghost icon" aria-label="Close" onclick={() => (panel = null)}><X size={18} /></button>
+        <h2>{{ toc: 'Contents', search: 'Search', highlights: 'Highlights', settings: 'Reading settings' }[panel]}</h2>
+        <button class="btn ghost icon" aria-label="Close" title="Close (Esc)" onclick={closePanel}><X size={18} /></button>
       </div>
 
       {#if panel === 'toc'}
@@ -675,8 +784,12 @@
           <ol class="hits">
             {#each hits as h, i (i)}
               <li>
+                <!-- Hits are grouped under their chapter, named once: it says
+                     more than "0%" down a list of hits near the start. -->
+                {#if i === 0 || hits[i - 1].spine !== h.spine}
+                  <h3 class="hit-group small">{titleFor(info?.toc ?? [], spine[h.spine]?.path) || `At ${Math.round(h.percentage * 100)}%`}</h3>
+                {/if}
                 <button class="hit" onclick={() => openHit(h)}>
-                  <span class="hit-pct small muted">{Math.round(h.percentage * 100)}%</span>
                   <span class="hit-text">{h.snippet.slice(0, h.match_start)}<mark>{h.snippet.slice(h.match_start, h.match_start + (h.length ?? query.length))}</mark>{h.snippet.slice(h.match_start + (h.length ?? query.length))}</span>
                 </button>
               </li>
@@ -685,14 +798,14 @@
         {/if}
       {:else if panel === 'highlights'}
         {#if !account}
-          <p class="muted">Choose a reader account under <strong>Reading</strong> settings to keep highlights.</p>
+          <p class="muted">Choose a reader account under <strong>Reading settings</strong> to keep highlights.</p>
         {:else if !highlights.length}
           <p class="muted">Select text in the book to highlight it or add a note. Highlights stay in shelf; the reader’s sync does not carry them.</p>
         {:else}
           <ol class="highlights">
             {#each highlights as h (h.id)}
               <li style:--swatch={HIGHLIGHT_COLORS[h.color || '']}>
-                <button class="quote" onclick={() => goToHighlight(h)}><span class="hit-pct small muted">{Math.round(h.percentage * 100)}%</span> <span class="passage">{h.text}</span></button>
+                <button class="quote" onclick={() => goToHighlight(h)}><span class="hit-pct small muted">{titleFor(info?.toc ?? [], spine[(parse(h.start)?.fragment ?? 1) - 1]?.path) || `${Math.round(h.percentage * 100)}%`}</span> <span class="passage">{h.text}</span></button>
                 {#if h.note}<p class="note">{h.note}</p>{/if}
                 <div class="row small">
                   <button class="btn ghost small" onclick={() => startNote(h)}><StickyNote size={14} /> {h.note ? 'Edit note' : 'Add note'}</button>
@@ -704,6 +817,7 @@
         {/if}
       {:else if panel === 'settings'}
         <div class="settings">
+          {#if !isXTC}
           <div class="setting">
             <span class="label">Text size</span>
             <div class="seg">
@@ -712,11 +826,15 @@
               <button class="btn ghost" onclick={() => setting('fontScale', Math.min(2.2, +(settings.fontScale + 0.1).toFixed(2)))}><span aria-hidden="true">A+</span><span class="visually-hidden">Larger text</span></button>
             </div>
           </div>
+          {/if}
+          <!-- An XTC is pictures of pages: only the page colour applies. -->
           {#each [
-            { k: 'font', label: 'Font', options: [['publisher', 'Book'], ['serif', 'Serif'], ['sans', 'Sans']] },
-            { k: 'lineHeight', label: 'Line spacing', options: [[null, 'Book'], [1.45, 'Snug'], [1.65, 'Airy']] },
-            { k: 'margin', label: 'Margins', options: [[20, 'Narrow'], [32, 'Normal'], [56, 'Wide']] },
-            { k: 'theme', label: 'Page', options: [['light', 'Light'], ['sepia', 'Sepia'], ['dark', 'Dark']] },
+            ...(isXTC ? [] : [
+              { k: 'font', label: 'Font', options: [['publisher', 'Original'], ['serif', 'Serif'], ['sans', 'Sans']] },
+              { k: 'lineHeight', label: 'Line spacing', options: [[null, 'Original'], [1.45, 'Snug'], [1.65, 'Airy']] },
+              { k: 'margin', label: 'Margins', options: [[20, 'Narrow'], [32, 'Normal'], [56, 'Wide']] },
+            ]),
+            { k: 'theme', label: 'Page', options: [['auto', 'Auto'], ['light', 'Light'], ['sepia', 'Sepia'], ['dark', 'Dark']] },
           ] as s (s.k)}
             <div class="setting" role="radiogroup" aria-label={s.label}>
               <span class="label">{s.label}</span>
@@ -741,14 +859,14 @@
   {/if}
 
   {#if selection && popAt}
-    <div class="pop" class:above={popAt.above} style:left="{popAt.x}px" style:top="{popAt.y}px" role="toolbar" aria-label="Selection">
-      {#each Object.keys(HIGHLIGHT_COLORS).filter(Boolean) as c (c)}
-        <button class="swatch" style:--swatch={HIGHLIGHT_COLORS[c]} aria-label="Highlight {c}" onclick={() => addHighlight(c)}></button>
+    <div class="pop" class:above={popAt.above} bind:clientWidth={popWidth} style:left="{popAt.x}px" style:top="{popAt.y}px" role="toolbar" aria-label="Selection">
+      {#each Object.entries(SWATCHES) as [c, solid] (c)}
+        <button class="swatch" style:--swatch={solid} aria-label="Highlight {c}" title="Highlight {c}" onclick={() => addHighlight(c)}></button>
       {/each}
       <span class="divider" aria-hidden="true"></span>
-      <button class="btn ghost small" onclick={() => startNote()}><StickyNote size={15} /> Note</button>
-      {#if definable}<button class="btn ghost small" onclick={define}><BookOpenText size={15} /> Define</button>{/if}
-      <button class="btn ghost small" aria-label="Copy" onclick={copy}><Copy size={15} /></button>
+      <button class="btn ghost small" title="Note" onclick={() => startNote()}><StickyNote size={15} /><span class="pop-label">Note</span></button>
+      {#if definable}<button class="btn ghost small" title="Define" onclick={define}><BookOpenText size={15} /><span class="pop-label">Define</span></button>{/if}
+      <button class="btn ghost small" aria-label="Copy" title="Copy" onclick={copy}><Copy size={15} /></button>
     </div>
   {/if}
 
@@ -801,9 +919,13 @@
 </div>
 
 <style>
+  /* The page's ground and ink match THEMES in view.js. Each theme also sets
+     the colour scheme, so the panels and sheets (light-dark() tokens) take
+     the page's mode rather than the device's. */
   .reader {
     --page-bg: #ffffff;
     --page-ink: #1d1d1f;
+    color-scheme: light;
     position: fixed;
     inset: 0;
     display: grid;
@@ -816,11 +938,12 @@
   .reader.theme-sepia {
     --page-bg: #f6efe1;
     --page-ink: #3b2f22;
+    color-scheme: light;
   }
 
   .reader.theme-dark {
-    --page-bg: #141416;
-    --page-ink: #e7e5e0;
+    --page-bg: #000000;
+    --page-ink: #f5f5f7;
     color-scheme: dark;
   }
 
@@ -841,7 +964,8 @@
     pointer-events: none;
   }
 
-  .reader .btn {
+  /* Ghost controls take the page's ink; a primary keeps its own. */
+  .reader .btn:not(.primary) {
     color: inherit;
   }
 
@@ -893,7 +1017,11 @@
     background: var(--page-bg);
   }
 
+  /* Fitted inside the stage, so a tall page never runs under the footer. */
   .xtc {
+    position: absolute;
+    inset: 0;
+    margin: auto;
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
@@ -966,7 +1094,7 @@
     margin: 0;
   }
 
-  .panel .btn {
+  .panel .btn:not(.primary) {
     color: inherit;
   }
 
@@ -1038,6 +1166,12 @@
     font-size: var(--text-meta);
   }
 
+  .hit-group {
+    margin: 0.85rem 0.5rem 0.15rem;
+    font-weight: var(--weight-strong);
+    color: var(--muted);
+  }
+
   .hit-pct {
     display: block;
     font-variant-numeric: tabular-nums;
@@ -1099,7 +1233,6 @@
 
   .seg [aria-checked='true'] {
     background: var(--ground);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
     font-weight: 600;
   }
 
@@ -1127,19 +1260,40 @@
     transform: translate(-50%, 0);
   }
 
-  .pop .btn {
+  .pop .btn:not(.primary) {
     color: inherit;
   }
 
+  /* A solid dot inside a larger target: the padding is the hit area. */
   .swatch {
     all: unset;
-    width: 1.35rem;
-    height: 1.35rem;
+    box-sizing: content-box;
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0.3rem;
     border-radius: 50%;
     background: var(--swatch);
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ground) 60%, transparent);
+    background-clip: content-box;
     cursor: pointer;
-    margin: 0 0.1rem;
+  }
+
+  @media (pointer: coarse) {
+    .swatch {
+      padding: 0.75rem;
+    }
+  }
+
+  /* On a phone the toolbar is icons: with 44px targets, words would push it
+     past the screen. The word stays the button's name. */
+  @media (max-width: 480px) {
+    .pop-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 
   .swatch:focus-visible {
@@ -1171,7 +1325,7 @@
     padding: 1rem;
   }
 
-  .sheet .btn {
+  .sheet .btn:not(.primary) {
     color: inherit;
   }
 
@@ -1201,11 +1355,10 @@
   }
 
   .define .pos {
-    font-size: var(--text-small);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: var(--text-meta);
+    font-weight: var(--weight-strong);
     color: var(--muted);
-    margin: 0.75rem 0 0.25rem;
+    margin: 0.9rem 0 0.25rem;
   }
 
   .senses li {
@@ -1228,6 +1381,12 @@
   }
 
   @media (max-width: 600px) {
+    /* Beside four icons a phone has room for one line: the chapter when
+       there is one, which is the more useful. */
+    .where:has(.chapter) .book-title {
+      display: none;
+    }
+
     .panel {
       left: 0.5rem;
       right: 0.5rem;

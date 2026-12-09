@@ -110,15 +110,23 @@ function esc(s) {
  *            theme: 'light' | 'sepia' | 'dark', margin: number}} Settings
  */
 
-const THEMES = {
-  light: { bg: '#ffffff', ink: '#1d1d1f', link: '#0b57d0' },
-  sepia: { bg: '#f6efe1', ink: '#3b2f22', link: '#7a4b12' },
-  dark: { bg: '#141416', ink: '#e7e5e0', link: '#9ec1ff' },
+// The page is the Showroom's ground and ink: white and #1d1d1f by day, true
+// black and #f5f5f7 at night. Sepia is the one reading-only ground, an
+// option a reader picks, never the default. Links stay ink, underlined, as
+// everywhere in shelf (the One Accent Rule).
+export const THEMES = {
+  light: { bg: '#ffffff', ink: '#1d1d1f', select: 'rgb(0 0 0 / 0.14)' },
+  sepia: { bg: '#f6efe1', ink: '#3b2f22', select: 'rgb(59 47 34 / 0.16)' },
+  dark: { bg: '#000000', ink: '#f5f5f7', select: 'rgb(255 255 255 / 0.24)' },
 };
 const FONTS = {
   serif: "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif",
   sans: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif",
 };
+// Highlights are the one place the reader adds colour, because the colour
+// is the reader's own marking. Translucent over the text; the solid form is
+// what the toolbar's swatches show, so a swatch looks like its button and
+// not like a muddy tint over the dark bar.
 export const HIGHLIGHT_COLORS = {
   '': 'rgb(255 214 10 / 0.38)',
   yellow: 'rgb(255 214 10 / 0.38)',
@@ -126,11 +134,29 @@ export const HIGHLIGHT_COLORS = {
   blue: 'rgb(10 132 255 / 0.28)',
   pink: 'rgb(255 55 95 / 0.26)',
 };
+export const SWATCHES = { yellow: '#ffd60a', green: '#34c759', blue: '#0a84ff', pink: '#ff375f' };
+
+// What a book without styles of its own reads in: the browser's default is
+// Times at a line height near 1.15, a wall of text on a tablet. :where keeps
+// it at zero specificity and it sits first in the head, so any rule the
+// publisher wrote still wins.
+const BASE_CSS = `
+:where(body) { font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; line-height: 1.5; }
+:where(p) { margin: 0 0 0.6em; }
+:where(html[lang]) :where(p, li, blockquote, dd) { hyphens: auto; }
+`;
+
+// On a black page a translucent highlight goes muddy (yellow at 38% over
+// black is olive); it needs more of its colour to read as the same mark.
+const darker = (rgba) => rgba.replace(/\/ ([0-9.]+)\)$/, (_, a) => `/ ${Math.min(0.62, Number(a) * 1.6).toFixed(2)})`);
 
 function readerCSS(s, w, h) {
   const t = THEMES[s.theme] ?? THEMES.light;
   const m = Math.round(s.margin);
   const font = s.font !== 'publisher' ? FONTS[s.font] : null;
+  // A justified column under about 45 characters opens rivers between the
+  // words; a phone's column is set ragged instead.
+  const narrow = w - 2 * m < 420;
   return `
 html {
   margin: 0 !important; height: ${h}px !important; box-sizing: border-box;
@@ -146,16 +172,17 @@ body { margin: 0 !important; padding: 0 !important; background: transparent !imp
 ${s.theme !== 'light' ? `body * { color: inherit !important; background-color: transparent !important; border-color: currentColor; }` : ''}
 ${font ? `body, body * { font-family: ${font} !important; }` : ''}
 ${s.lineHeight ? `p, li, blockquote, dd, dt, div, span { line-height: ${s.lineHeight} !important; }` : ''}
-a { color: ${t.link}; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
+${narrow ? 'p, li, blockquote, dd { text-align: start !important; }' : ''}
 img, svg, video { max-width: 100% !important; max-height: ${h - 2 * Math.round(m * 0.9)}px !important; object-fit: contain; break-inside: avoid; }
 pre { white-space: pre-wrap; }
 table { max-width: 100%; }
 ${s.theme === 'dark' ? 'img { filter: brightness(0.9); }' : ''}
 ${Object.entries(HIGHLIGHT_COLORS)
-  .map(([k, v]) => `::highlight(hl-${k || 'default'}) { background-color: ${v}; }`)
+  .map(([k, v]) => `::highlight(hl-${k || 'default'}) { background-color: ${s.theme === 'dark' ? darker(v) : v}; }`)
   .join('\n')}
-::highlight(hl-search) { background-color: rgb(255 149 0 / 0.45); }
-::selection { background: rgb(10 132 255 / 0.3); }
+::highlight(hl-search) { background-color: ${s.theme === 'dark' ? 'rgb(255 149 0 / 0.6)' : 'rgb(255 149 0 / 0.45)'}; }
+::selection { background: ${t.select}; }
 `;
 }
 
@@ -213,6 +240,10 @@ export class PageView {
     });
     if (gen !== this.generation) return false;
     const doc = this.doc;
+    const defaults = doc.createElement('style');
+    defaults.id = 'shelf-base';
+    defaults.textContent = BASE_CSS;
+    doc.head.append(defaults);
     const loads = [];
     for (const el of src.head ? [...src.head.children] : []) {
       const name = el.localName.toLowerCase();
@@ -259,6 +290,9 @@ export class PageView {
     const style = doc.getElementById('shelf-reader');
     if (style) style.textContent = readerCSS(settings, this.width, this.height);
     const root = doc.documentElement;
+    // Mid-load the frame's document can be empty; the load's own layout
+    // follows.
+    if (!root) return;
     this.pages = Math.max(1, Math.round(root.scrollWidth / this.width));
     this.goTo(Math.min(this.page, this.pages - 1));
   }

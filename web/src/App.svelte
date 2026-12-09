@@ -208,7 +208,7 @@
 </nav>
 {/if}
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" class:over-reader={route.name === 'read'} aria-live="polite">
   {#each toasts.items as t (t.id)}
     <div class="toast {t.kind}" role={t.kind === 'error' ? 'alert' : 'status'}>
       <span>{t.message}</span>
@@ -566,6 +566,13 @@
     .toasts {
       bottom: calc(var(--tabs) + 0.75rem + env(safe-area-inset-bottom));
     }
+  }
+
+  /* In the reader, under its top bar: the foot of the page is text being
+     read, and the meter the message talks about stays in view. */
+  .toasts.over-reader {
+    top: calc(3.5rem + env(safe-area-inset-top));
+    bottom: auto;
   }
 
   .toast {

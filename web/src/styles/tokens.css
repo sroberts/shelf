@@ -85,6 +85,13 @@
   --layer: var(--op-surface-raised, light-dark(#ffffff, #000000));
   --layer-edge: var(--op-layer-edge, var(--op-rule, light-dark(#d2d2d7, #38383a)));
   --layer-edge-w: var(--op-border-width, 0px);
+  /* A toast floats over the page too, so under a theme it is a floating
+     layer like the rest: the raised surface, the layer edge and the theme's
+     shadow, with the theme's text. --op-text is a primary button's fill, not
+     a toast's (spec §18, "Roles"). Standalone it stays the Showroom's ink
+     toast with ground text, and the edge's width falls back to 0. */
+  --toast: var(--op-surface-raised, light-dark(#1d1d1f, #f5f5f7));
+  --toast-ink: var(--op-text, light-dark(#ffffff, #000000));
   /* A raised control (the segmented toggle's thumb, the primary button):
      flat in the Showroom, the theme's own lift under one. */
   --raise: var(--op-shadow-1, none);

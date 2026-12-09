@@ -19,17 +19,17 @@
     height: 0.6rem;
     border-radius: 50%;
     background: var(--accent);
-    /* Waiting is the one motion that repeats, and only while it lasts; it
-       stops under reduced motion (base.css). */
-    animation: pulse 1s ease-in-out infinite alternate;
+    /* The dot comes in once, on the theme's timing, and then holds still:
+       motion is for a change of state and never loops (spec §18). Its
+       resting state is the visible one, so with the theme's 0ms durations
+       or base.css's reduced-motion stop it is simply there. */
+    animation: arrive var(--dur-enter) var(--ease-out);
   }
 
-  @keyframes pulse {
+  @keyframes arrive {
     from {
-      opacity: 0.25;
-    }
-    to {
-      opacity: 1;
+      opacity: 0;
+      transform: scale(0.4);
     }
   }
 </style>

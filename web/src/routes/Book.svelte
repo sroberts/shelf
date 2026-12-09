@@ -1,10 +1,10 @@
 <script>
   import { tick } from 'svelte';
-  import { Download, Pencil, ArrowLeft, Plus, X, Trash2 } from '@lucide/svelte';
+  import { Download, Pencil, ArrowLeft, Plus, X, Trash2, BookOpen } from '@lucide/svelte';
   import { api, fileUrl } from '../lib/api.js';
   import { session, feature, toast, refreshStats } from '../lib/session.svelte.js';
   import { authors, seriesLabel, bytes, year, percent, relativeTime, dateLabel, genreLabel, splitList } from '../lib/format.js';
-  import { shelfPath } from '../lib/routes.js';
+  import { shelfPath, readPath } from '../lib/routes.js';
   import { navigate, canGoBack } from '../lib/router.svelte.js';
   import { writeLibraryParams } from '../lib/query.js';
   import Cover from '../components/Cover.svelte';
@@ -225,7 +225,12 @@
       </header>
 
       <div class="actions">
-        <a class="btn primary large" href={fileUrl(id)} download><Download size={17} /> Download</a>
+        {#if ['epub', 'txt', 'xtc'].includes(book.format)}
+          <a class="btn primary large" href={readPath(id)}><BookOpen size={17} /> {book.percent_read ? 'Continue reading' : 'Read'}</a>
+          <a class="btn large" href={fileUrl(id)} download><Download size={17} /> Download</a>
+        {:else}
+          <a class="btn primary large" href={fileUrl(id)} download><Download size={17} /> Download</a>
+        {/if}
         {#if canEdit}
           <button class="btn large" onclick={startEdit}><Pencil size={16} /> Edit details</button>
         {/if}

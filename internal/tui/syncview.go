@@ -276,6 +276,7 @@ func (m *syncModel) execute(ctx context.Context) tea.Cmd {
 		})
 
 		syncpkg.ApplyDrops(manifest, plan.Drops)
+		syncpkg.ApplyDocIDs(manifest, plan.DocIDs)
 		manifest.Touch(time.Now())
 		if serr := manifest.Save(cfg.Paths.DeviceStateFile(dev.Nickname)); serr != nil {
 			log.Error("could not save manifest", "err", serr)

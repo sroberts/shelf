@@ -1,0 +1,22 @@
+  1 Test fixture for shelf's internal/dict, in WNDB format.  
+  2 Hand-made; not WordNet data.  
+aardvark n 1 1 @ 1 0 00000097  
+adult_male n 1 1 @ 1 0 00000874  
+andiron n 1 1 @ 1 0 00000511  
+ant_bear n 1 1 @ 1 0 00000097  
+box n 1 1 @ 1 0 00000206  
+canis_familiaris n 1 1 @ 1 0 00000355  
+church n 1 1 @ 1 0 00000276  
+church_building n 1 1 @ 1 0 00000276  
+dog n 2 1 @ 2 0 00000355 00000511  
+dog-iron n 1 1 @ 1 0 00000511  
+domestic_dog n 1 1 @ 1 0 00000355  
+firedog n 1 1 @ 1 0 00000511  
+glass n 1 1 @ 1 0 00000612  
+goose n 1 1 @ 1 0 00000673  
+ice_cream n 1 1 @ 1 0 00000734  
+icecream n 1 1 @ 1 0 00000734  
+man n 1 1 @ 1 0 00000874  
+run n 1 1 @ 1 0 00000946  
+tally n 1 1 @ 1 0 00000946  
+zebra n 1 1 @ 1 0 00001041  

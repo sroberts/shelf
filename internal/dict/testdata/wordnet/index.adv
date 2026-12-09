@@ -1,0 +1,6 @@
+  1 Test fixture for shelf's internal/dict, in WNDB format.  
+  2 Hand-made; not WordNet data.  
+good r 1 1 @ 1 0 00000163  
+quickly r 1 1 @ 1 0 00000097  
+rapidly r 1 1 @ 1 0 00000097  
+well r 1 1 @ 1 0 00000163  

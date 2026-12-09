@@ -16,6 +16,7 @@ import (
 	"github.com/sroberts/shelf/internal/epub"
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
+	"github.com/sroberts/shelf/internal/syncrun"
 )
 
 // Book actions on the library screen: everything the CLI can do to a book
@@ -490,12 +491,10 @@ func (m libraryModel) clearProgress(books []*library.Book) tea.Cmd {
 			return actionDoneMsg{err: err}
 		}
 		defer store.Close()
+		aliases := syncrun.DocAliases(cfg)
 		cleared := 0
 		for _, b := range books {
-			if b.DocID == "" {
-				continue
-			}
-			switch err := store.DeleteProgress(cfg.Kosync.User, b.DocID); {
+			switch err := kosync.DeleteProgressAll(store, cfg.Kosync.User, aliases.IDs(b.DocID, b.Path)); {
 			case errors.Is(err, kosync.ErrNoProgress):
 			case err != nil:
 				return actionDoneMsg{err: err}

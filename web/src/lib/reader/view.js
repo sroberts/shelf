@@ -1,0 +1,380 @@
+// One spine document, laid out as pages in a sandboxed frame.
+//
+// A book's XHTML is untrusted: an EPUB can carry scripts, forms, and links
+// to anywhere. It is fetched as text, parsed with DOMParser (which runs
+// nothing), stripped of everything executable or outward-facing, and
+// imported into a frame whose own Content-Security-Policy allows no script
+// and no request off shelf's origin. The frame keeps allow-scripts only so
+// the reader's own listeners, attached from this page, fire in it (a frame
+// without it gets no events); with no script element, no handler attribute
+// and script-src 'none', nothing of the book's can run. The same policy is
+// sent on the resource endpoint itself, for anyone who opens a chapter's URL
+// directly.
+//
+// Pages are CSS columns on the frame's root, one column per screen, turned
+// by scrolling the root sideways: the browser's own line breaking, with no
+// measuring of text in JavaScript.
+
+import { fromPosition, toPosition, parse } from './xpointer.js';
+
+const FRAME_CSP =
+  "default-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; script-src 'none'";
+
+const DROP = new Set([
+  'script', 'noscript', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'form', 'input',
+  'button', 'select', 'textarea', 'meta', 'base', 'portal', 'template', 'dialog',
+]);
+const URL_ATTRS = ['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'data', 'background', 'srcset'];
+
+/** Removes what could run or reach outside the book. Exported for tests. */
+export function sanitize(root) {
+  const doomed = [];
+  const walker = root.ownerDocument.createTreeWalker(root, 1 /* SHOW_ELEMENT */);
+  for (let el = /** @type {Element | null} */ (walker.currentNode); el; el = /** @type {Element | null} */ (walker.nextNode())) {
+    const name = (el.localName || '').toLowerCase();
+    if (DROP.has(name) || (name === 'link' && !/\bstylesheet\b/i.test(el.getAttribute('rel') || ''))) {
+      doomed.push(el);
+      continue;
+    }
+    for (const attr of [...el.attributes]) {
+      const a = attr.name.toLowerCase();
+      if (a.startsWith('on') || a === 'srcdoc' || a === 'target' || a === 'ping') {
+        el.removeAttribute(attr.name);
+      } else if (URL_ATTRS.includes(a) && /^\s*(javascript|vbscript|data:text\/html)/i.test(attr.value)) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+  for (const el of doomed) el.remove();
+}
+
+/** Parses a spine document leniently: strict XHTML first, HTML if that fails. */
+export function parseDocument(text) {
+  const parser = new DOMParser();
+  let doc = parser.parseFromString(text, 'application/xhtml+xml');
+  if (doc.getElementsByTagName('parsererror').length || !doc.body) {
+    doc = parser.parseFromString(text, 'text/html');
+  }
+  return doc;
+}
+
+const skeleton = (base, lang, dir) =>
+  `<!doctype html><html${lang ? ` lang="${esc(lang)}"` : ''}${dir ? ` dir="${esc(dir)}"` : ''}><head><meta charset="utf-8">` +
+  `<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">` +
+  (base ? `<base href="${esc(base)}">` : '') +
+  `</head><body></body></html>`;
+
+function esc(s) {
+  return String(s).replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[c]);
+}
+
+/**
+ * @typedef {{fontScale: number, lineHeight: number | null, font: 'publisher' | 'serif' | 'sans',
+ *            theme: 'light' | 'sepia' | 'dark', margin: number}} Settings
+ */
+
+const THEMES = {
+  light: { bg: '#ffffff', ink: '#1d1d1f', link: '#0b57d0' },
+  sepia: { bg: '#f6efe1', ink: '#3b2f22', link: '#7a4b12' },
+  dark: { bg: '#141416', ink: '#e7e5e0', link: '#9ec1ff' },
+};
+const FONTS = {
+  serif: "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif",
+  sans: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif",
+};
+export const HIGHLIGHT_COLORS = {
+  '': 'rgb(255 214 10 / 0.38)',
+  yellow: 'rgb(255 214 10 / 0.38)',
+  green: 'rgb(52 199 89 / 0.32)',
+  blue: 'rgb(10 132 255 / 0.28)',
+  pink: 'rgb(255 55 95 / 0.26)',
+};
+
+function readerCSS(s, w, h) {
+  const t = THEMES[s.theme] ?? THEMES.light;
+  const m = Math.round(s.margin);
+  const font = s.font !== 'publisher' ? FONTS[s.font] : null;
+  return `
+html {
+  margin: 0 !important; height: ${h}px !important; box-sizing: border-box;
+  padding: ${Math.round(m * 0.9)}px ${m}px !important;
+  column-width: ${w - 2 * m}px !important; column-gap: ${2 * m}px !important; column-fill: auto !important;
+  overflow: hidden !important;
+  font-size: ${Math.round(s.fontScale * 100)}% !important;
+  background: ${t.bg} !important; color: ${t.ink} !important;
+  -webkit-text-size-adjust: none; text-size-adjust: none;
+  overflow-wrap: break-word; hyphens: manual;
+}
+body { margin: 0 !important; padding: 0 !important; background: transparent !important; color: inherit; max-width: none !important; }
+${s.theme !== 'light' ? `body * { color: inherit !important; background-color: transparent !important; border-color: currentColor; }` : ''}
+${font ? `body, body * { font-family: ${font} !important; }` : ''}
+${s.lineHeight ? `p, li, blockquote, dd, dt, div, span { line-height: ${s.lineHeight} !important; }` : ''}
+a { color: ${t.link}; }
+img, svg, video { max-width: 100% !important; max-height: ${h - 2 * Math.round(m * 0.9)}px !important; object-fit: contain; break-inside: avoid; }
+pre { white-space: pre-wrap; }
+table { max-width: 100%; }
+${s.theme === 'dark' ? 'img { filter: brightness(0.9); }' : ''}
+${Object.entries(HIGHLIGHT_COLORS)
+  .map(([k, v]) => `::highlight(hl-${k || 'default'}) { background-color: ${v}; }`)
+  .join('\n')}
+::highlight(hl-search) { background-color: rgb(255 149 0 / 0.45); }
+::selection { background: rgb(10 132 255 / 0.3); }
+`;
+}
+
+export class PageView {
+  /**
+   * @param {HTMLIFrameElement} frame
+   * @param {{onLink?: (href: string) => void, onTap?: (zone: 'prev' | 'next' | 'menu') => void,
+   *          onSelect?: (sel: {text: string, start: string, end: string, rect: DOMRect} | null) => void,
+   *          onKey?: (e: KeyboardEvent) => void, onRelayout?: () => void}} hooks
+   */
+  constructor(frame, hooks = {}) {
+    this.frame = frame;
+    this.hooks = hooks;
+    this.page = 0;
+    this.pages = 1;
+    this.fragment = 1;
+    /** @type {Settings} */
+    this.settings = { fontScale: 1, lineHeight: null, font: 'publisher', theme: 'light', margin: 32 };
+    this.width = 0;
+    this.height = 0;
+  }
+
+  get doc() {
+    return this.frame.contentDocument;
+  }
+
+  /**
+   * Shows a document. `text` is the spine document's source, `base` the
+   * absolute URL its relative links resolve against, `fragment` its 1-based
+   * spine position for pointers.
+   */
+  async open({ text, base, fragment, html = false }) {
+    const src = html ? new DOMParser().parseFromString(text, 'text/html') : parseDocument(text);
+    sanitize(src.documentElement);
+    this.fragment = fragment;
+    const root = src.documentElement;
+    await new Promise((resolve) => {
+      this.frame.addEventListener('load', resolve, { once: true });
+      this.frame.srcdoc = skeleton(base, root.getAttribute('lang') || root.getAttribute('xml:lang'), root.getAttribute('dir'));
+    });
+    const doc = this.doc;
+    const loads = [];
+    for (const el of src.head ? [...src.head.children] : []) {
+      const name = el.localName.toLowerCase();
+      if (name === 'style' || name === 'link') {
+        const node = /** @type {HTMLElement} */ (doc.importNode(el, true));
+        if (name === 'link') {
+          loads.push(
+            new Promise((r) => {
+              node.addEventListener('load', r, { once: true });
+              node.addEventListener('error', r, { once: true });
+            }),
+          );
+        }
+        doc.head.append(node);
+      }
+    }
+    const body = src.body ?? src.documentElement;
+    for (const a of body.attributes) {
+      if (a.name === 'class' || a.name === 'id' || a.name === 'dir' || a.name === 'lang') doc.body.setAttribute(a.name, a.value);
+    }
+    doc.body.replaceChildren(...[...body.childNodes].map((n) => doc.importNode(n, true)));
+    const style = doc.createElement('style');
+    style.id = 'shelf-reader';
+    doc.head.append(style);
+    this.wire(doc);
+    // Stylesheets change the layout; wait for them, but not forever.
+    await Promise.race([Promise.all(loads), new Promise((r) => setTimeout(r, 2500))]);
+    this.layout();
+    // Images and web fonts arriving later change the page count; keep the
+    // reading place across the change.
+    for (const img of doc.images) if (!img.complete) img.addEventListener('load', () => this.relayout(), { once: true });
+    doc.fonts?.ready.then(() => this.relayout());
+  }
+
+  /** Applies size and settings, and counts pages. */
+  layout(settings = this.settings) {
+    this.settings = settings;
+    const doc = this.doc;
+    if (!doc) return;
+    this.width = this.frame.clientWidth;
+    this.height = this.frame.clientHeight;
+    const style = doc.getElementById('shelf-reader');
+    if (style) style.textContent = readerCSS(settings, this.width, this.height);
+    const root = doc.documentElement;
+    this.pages = Math.max(1, Math.round(root.scrollWidth / this.width));
+    this.goTo(Math.min(this.page, this.pages - 1));
+  }
+
+  /** Lays out again, keeping the text at the top of the page in view. */
+  relayout(settings = this.settings) {
+    const ptr = this.pointer();
+    this.layout(settings);
+    if (ptr) this.goToPointer(ptr);
+    this.hooks.onRelayout?.();
+  }
+
+  goTo(page) {
+    this.page = Math.max(0, Math.min(page, this.pages - 1));
+    const root = this.doc?.documentElement;
+    if (root) root.scrollLeft = this.page * this.width;
+  }
+
+  /** The pointer at the top of the current page. */
+  pointer() {
+    const doc = this.doc;
+    if (!doc) return null;
+    const m = Math.round(this.settings.margin);
+    const xs = [m + 2, this.width / 2];
+    for (let y = Math.round(m * 0.9) + 4; y < this.height - m; y += 14) {
+      for (const x of xs) {
+        const pos = caretAt(doc, x, y);
+        if (pos && pos.node.nodeType === 3 && pos.node.data.trim()) {
+          return fromPosition(doc.body, pos.node, pos.offset, this.fragment);
+        }
+      }
+    }
+    return `/body/DocFragment[${this.fragment}]/body`;
+  }
+
+  /** The page a DOM position falls on. */
+  pageOf(node, offset) {
+    const doc = this.doc;
+    const range = doc.createRange();
+    try {
+      range.setStart(node, offset);
+    } catch {
+      range.selectNode(node);
+    }
+    const rect = range.getClientRects()[0] ?? (node.nodeType === 1 ? node.getBoundingClientRect() : node.parentElement?.getBoundingClientRect());
+    if (!rect) return 0;
+    const abs = rect.left + doc.documentElement.scrollLeft;
+    return Math.max(0, Math.min(this.pages - 1, Math.floor(abs / this.width)));
+  }
+
+  /** Turns to the page holding a pointer; reports whether it resolved. */
+  goToPointer(ptr) {
+    const doc = this.doc;
+    const pos = doc && toPosition(doc.body, ptr);
+    if (!pos) return false;
+    this.goTo(this.pageOf(pos.node, pos.offset));
+    return true;
+  }
+
+  /** Turns to an element by id, for links into this document. */
+  goToId(id) {
+    const el = id && this.doc?.getElementById(id);
+    if (!el) return false;
+    this.goTo(this.pageOf(el, 0));
+    return true;
+  }
+
+  /** A DOM Range for a start and end pointer, or null. */
+  range(start, end) {
+    const doc = this.doc;
+    const a = doc && toPosition(doc.body, start);
+    const b = doc && toPosition(doc.body, end);
+    if (!a || !b) return null;
+    const r = doc.createRange();
+    try {
+      r.setStart(a.node, a.offset);
+      r.setEnd(b.node, b.offset);
+    } catch {
+      return null;
+    }
+    return r;
+  }
+
+  /**
+   * Paints highlights with the CSS Custom Highlight API, which marks ranges
+   * without changing the document: wrapping them in elements would shift the
+   * element indices and text offsets every pointer is made of.
+   * @param {{start: string, end: string, color?: string}[]} list
+   * @param {{start: string, end: string} | null} search
+   */
+  paint(list, search = null) {
+    const win = /** @type {any} */ (this.frame.contentWindow);
+    if (!win?.CSS?.highlights || !win.Highlight) return;
+    win.CSS.highlights.clear();
+    const groups = {};
+    for (const h of list) {
+      const p = parse(h.start);
+      if (!p || p.fragment !== this.fragment) continue;
+      const r = this.range(h.start, h.end);
+      if (r) (groups[h.color || 'default'] ??= []).push(r);
+    }
+    for (const [k, ranges] of Object.entries(groups)) win.CSS.highlights.set(`hl-${k}`, new win.Highlight(...ranges));
+    if (search) {
+      const r = this.range(search.start, search.end);
+      if (r) win.CSS.highlights.set('hl-search', new win.Highlight(r));
+    }
+  }
+
+  clearSelection() {
+    this.frame.contentWindow?.getSelection()?.removeAllRanges();
+  }
+
+  wire(doc) {
+    doc.addEventListener('click', (e) => {
+      const a = /** @type {Element} */ (e.target)?.closest?.('a[href]');
+      if (a) {
+        e.preventDefault();
+        this.hooks.onLink?.(/** @type {HTMLAnchorElement} */ (a).href);
+        return;
+      }
+      if (!doc.getSelection()?.isCollapsed) return;
+      const x = e.clientX;
+      this.hooks.onTap?.(x < this.width * 0.3 ? 'prev' : x > this.width * 0.7 ? 'next' : 'menu');
+    });
+    doc.addEventListener('keydown', (e) => this.hooks.onKey?.(e));
+    let sx = 0;
+    let sy = 0;
+    doc.addEventListener('touchstart', (e) => ((sx = e.touches[0].clientX), (sy = e.touches[0].clientY)), { passive: true });
+    doc.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && doc.getSelection()?.isCollapsed) {
+        this.hooks.onTap?.(dx < 0 ? 'next' : 'prev');
+      }
+    });
+    let pending = 0;
+    doc.addEventListener('selectionchange', () => {
+      clearTimeout(pending);
+      pending = window.setTimeout(() => this.hooks.onSelect?.(this.selection()), 250);
+    });
+  }
+
+  /** The current selection as pointers, or null. */
+  selection() {
+    const doc = this.doc;
+    const sel = doc?.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    const text = sel.toString().trim();
+    if (!text) return null;
+    const start = fromPosition(doc.body, r.startContainer, r.startOffset, this.fragment);
+    const end = fromPosition(doc.body, r.endContainer, r.endOffset, this.fragment);
+    if (!start || !end) return null;
+    const rect = r.getBoundingClientRect();
+    return { text, start, end, rect };
+  }
+
+  /** The fraction of this document read at the current page. */
+  get within() {
+    return this.pages > 1 ? this.page / (this.pages - 1) : 0;
+  }
+}
+
+function caretAt(doc, x, y) {
+  if (doc.caretPositionFromPoint) {
+    const p = doc.caretPositionFromPoint(x, y);
+    return p ? { node: p.offsetNode, offset: p.offset } : null;
+  }
+  if (doc.caretRangeFromPoint) {
+    const r = doc.caretRangeFromPoint(x, y);
+    return r ? { node: r.startContainer, offset: r.startOffset } : null;
+  }
+  return null;
+}

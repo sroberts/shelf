@@ -96,6 +96,13 @@ func (s *Service) UpdateBook(id int64, p BookPatch, caller string) (*Book, error
 		// Not fatal: the worst case is that the classifier asks again.
 		_ = s.Genres.Carry(b.SHA256, updated.SHA256)
 	}
+	if s.Reader != nil && updated.SHA256 != b.SHA256 {
+		// Highlights are keyed by the book's hash; an edit leaves the text,
+		// and so the passages, where they were.
+		if err := s.Reader.MoveHighlights(b.SHA256, updated.SHA256); err != nil {
+			return nil, fmt.Errorf("keep highlights: %w", err)
+		}
+	}
 	_, byDoc := s.progressFor("", caller)
 	out := s.convertOne(updated, byDoc)
 	return &out, nil
@@ -326,10 +333,13 @@ func (s *Service) ClearProgress(id int64, user, caller string) error {
 	if who == "" {
 		return badRequest("no user: pass user, or set [kosync] user in the config")
 	}
-	if b.DocID == "" {
+	// Every id the book is known by: the reader's row is under the id of the
+	// bytes it was sent, which for an optimized book is not the library's.
+	ids := s.docAliases().IDs(b.DocID, b.Path)
+	if len(ids) == 0 {
 		return fmt.Errorf("%w: book %d has no reading position", ErrNotFound, id)
 	}
-	if err := s.Progress.DeleteProgress(who, b.DocID); errors.Is(err, kosync.ErrNoProgress) {
+	if err := kosync.DeleteProgressAll(s.Progress, who, ids); errors.Is(err, kosync.ErrNoProgress) {
 		return fmt.Errorf("%w: %s has no reading position in book %d", ErrNotFound, who, id)
 	} else if err != nil {
 		return err

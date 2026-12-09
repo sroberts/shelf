@@ -258,6 +258,7 @@ func recordSuccess(m *Manifest, op Op) {
 			UploadedUnix:    time.Now().Unix(),
 			Optimized:       op.Optimized,
 			OptimizeProfile: op.OptimizeProfile,
+			DocID:           op.DocID,
 		})
 
 	case OpDelete:
@@ -277,6 +278,7 @@ func recordSuccess(m *Manifest, op Op) {
 			UploadedUnix:    time.Now().Unix(),
 			Optimized:       op.Optimized,
 			OptimizeProfile: op.OptimizeProfile,
+			DocID:           op.DocID,
 		})
 	}
 }
@@ -285,6 +287,17 @@ func recordSuccess(m *Manifest, op Op) {
 func ApplyDrops(m *Manifest, drops []string) {
 	for _, localPath := range drops {
 		m.RemoveLocal(localPath)
+	}
+}
+
+// ApplyDocIDs records the document ids the planner found missing on unchanged
+// entries. It changes only the manifest: no device path, no upload.
+func ApplyDocIDs(m *Manifest, updates []DocIDUpdate) {
+	byLocal := m.ByLocalPath()
+	for _, u := range updates {
+		if e, ok := byLocal[u.LocalPath]; ok && e.SHA256 == u.SHA256 {
+			e.DocID = u.DocID
+		}
 	}
 }
 

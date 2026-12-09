@@ -321,7 +321,9 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 		}
 	}
 	for _, rt := range routes {
-		served = append(served, rt.method+" "+rt.pattern)
+		// OpenAPI has no form of ServeMux's {name...}, which matches the
+		// rest of the path; the document writes it {name}.
+		served = append(served, rt.method+" "+strings.ReplaceAll(rt.pattern, "...}", "}"))
 	}
 	slices.Sort(documented)
 	slices.Sort(served)

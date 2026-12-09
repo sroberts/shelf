@@ -13,6 +13,7 @@
   import Devices from './routes/Devices.svelte';
   import About from './routes/About.svelte';
   import NotFound from './routes/NotFound.svelte';
+  import Read from './routes/Read.svelte';
 
   onMount(loadSession);
 
@@ -98,6 +99,11 @@
 
 <svelte:window onkeydown={onkey} onpointerdown={onpointer} />
 
+<!-- The reader takes the whole window: a book page has no use for the
+     library's bars, and every line of height is a line of text. -->
+{#if route.name === 'read' && !session.signedOut}
+  {#key route.params.id}<Read id={Number(route.params.id)} />{/key}
+{:else}
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="bar">
@@ -200,6 +206,7 @@
     </a>
   {/each}
 </nav>
+{/if}
 
 <div class="toasts" aria-live="polite">
   {#each toasts.items as t (t.id)}

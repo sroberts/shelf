@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- A reader in the web UI. **Read** on a book page opens EPUB, TXT and XTC books in the browser, paged, with a table of contents, search inside the book, text size, font, spacing, margins and light, sepia or dark pages. Your place syncs with the e-reader through the same progress sync the reader uses: open a book on the web and it starts where you left off on the reader, with a **Go back** to the web's own place, and the reader picks up where you stopped on the web.
+- Highlights and notes in the web reader, kept in shelf (the reader's sync does not carry them), and a **Define** for a selected word from the offline dictionary.
+- `shelf search-in BOOK PHRASE…` finds a phrase inside an EPUB, and `shelf highlights BOOK` lists the highlights and notes saved in it. MCP gains `search_in_book`, `define_word` and `list_highlights`; REST gains the reader's endpoints (`/v1/books/{id}/read`, `/search`, `/position`, `/highlights`, `/pages/{n}`, and `/v1/define`).
+- An offline English dictionary. `shelf dict install` downloads Open English WordNet 2025 (CC BY 4.0) once into shelf's data directory and verifies it, and `shelf define WORD…` (or `--json`) looks words and phrases up without the network, finding the base form of inflections such as "geese" and "ran".
+
+### Fixed
+- Reading progress now shows for books sent optimized or converted from PDF. The reader reports progress for the file it holds, whose bytes differ from the library's, so shelf records that file's KOReader document id in the sync manifest and matches progress through it in the CLI, TUI, web UI and MCP. Books already on a reader gain the id on their next sync without being re-uploaded or moved. Clearing a book's progress clears it under every id.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

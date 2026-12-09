@@ -110,6 +110,9 @@ type pkgDoc struct {
 	Manifest []ManifestItem
 	CoverID  string // from the EPUB 2 <meta name="cover" content="..."> hint
 
+	Spine    []spineRef
+	SpineTOC string // the <spine toc="..."> idref of the EPUB 2 NCX
+
 	// Byte range of the <metadata> element's children, i.e. the span between
 	// the end of the <metadata> start tag and the start of </metadata>.
 	childrenStart int
@@ -124,6 +127,12 @@ type ManifestItem struct {
 	Href       string
 	MediaType  string
 	Properties string
+}
+
+// spineRef is one <itemref> in the OPF spine.
+type spineRef struct {
+	IDRef  string
+	Linear bool
 }
 
 // hasProperty reports whether the item declares the given space-separated
@@ -177,6 +186,7 @@ func parsePackage(data []byte) (*pkgDoc, error) {
 	var (
 		inMetadata bool
 		inManifest bool
+		inSpine    bool
 		prevOffset int64
 	)
 
@@ -211,6 +221,18 @@ func parsePackage(data []byte) (*pkgDoc, error) {
 					Properties: attrValue(t.Attr, "properties"),
 				})
 
+			case t.Name.Local == "spine" && !inMetadata:
+				inSpine = true
+				pkg.SpineTOC = attrValue(t.Attr, "toc")
+
+			case inSpine && t.Name.Local == "itemref":
+				// linear defaults to yes; only an explicit "no" takes an item
+				// out of the reading order.
+				pkg.Spine = append(pkg.Spine, spineRef{
+					IDRef:  attrValue(t.Attr, "idref"),
+					Linear: strings.TrimSpace(attrValue(t.Attr, "linear")) != "no",
+				})
+
 			case inMetadata:
 				// A direct child of <metadata>. Capture it whole, including any
 				// nested content, along with its exact source bytes.
@@ -237,6 +259,8 @@ func parsePackage(data []byte) (*pkgDoc, error) {
 				}
 			case "manifest":
 				inManifest = false
+			case "spine":
+				inSpine = false
 			}
 		}
 		prevOffset = dec.InputOffset()

@@ -6,6 +6,7 @@
 const TABLE = [
   ['library', /^\/$/],
   ['book', /^\/books\/(?<id>\d+)$/],
+  ['read', /^\/books\/(?<id>\d+)\/read$/],
   ['shelves', /^\/shelves$/],
   ['shelf', /^\/shelves\/(?<name>[^/]+)$/],
   ['reading', /^\/reading$/],
@@ -35,4 +36,5 @@ export function match(pathname) {
 }
 
 export const bookPath = (id) => `/books/${id}`;
+export const readPath = (id) => `/books/${id}/read`;
 export const shelfPath = (name) => `/shelves/${encodeURIComponent(name)}`;

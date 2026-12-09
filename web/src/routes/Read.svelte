@@ -283,14 +283,14 @@
         shown = -1;
         let opened;
         if (info.format === 'txt') {
-          opened = await view.open({ text: textChunks[i], base: '', fragment: i + 1, html: true });
+          opened = await view.open({ text: textChunks[i], base: '', fragment: i + 1, html: true, lang: info.language || document.documentElement.lang, title: info.title });
         } else {
           const url = readBase(id) + spine[i].path.split('/').map(encodeURIComponent).join('/');
           const res = await fetch(url, { credentials: 'same-origin' });
           if (!res.ok) throw new Error(`This chapter could not be loaded (${res.status}).`);
           const text = await res.text();
           if (seq !== opening) return false;
-          opened = await view.open({ text, base: new URL(url, location.href).href, fragment: i + 1 });
+          opened = await view.open({ text, base: new URL(url, location.href).href, fragment: i + 1, lang: info.language || document.documentElement.lang, title: info.title });
         }
         if (!opened) return false;
         shown = i;

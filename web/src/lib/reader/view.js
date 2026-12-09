@@ -95,10 +95,13 @@ export function parseDocument(text) {
   return doc;
 }
 
-const skeleton = (base, lang, dir) =>
+// The frame is a document of its own to a screen reader: it needs its
+// language, for pronunciation, and a title.
+const skeleton = (base, lang, dir, title) =>
   `<!doctype html><html${lang ? ` lang="${esc(lang)}"` : ''}${dir ? ` dir="${esc(dir)}"` : ''}><head><meta charset="utf-8">` +
   `<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">` +
   (base ? `<base href="${esc(base)}">` : '') +
+  `<title>${esc(title || 'Book')}</title>` +
   `</head><body></body></html>`;
 
 function esc(s) {
@@ -229,14 +232,15 @@ export class PageView {
   }
 
   /** @returns {Promise<boolean>} false when a newer open superseded this one */
-  async load({ text, base, fragment, html = false }, gen) {
+  async load({ text, base, fragment, html = false, lang = '', title = '' }, gen) {
     const src = html ? new DOMParser().parseFromString(text, 'text/html') : parseDocument(text);
     sanitize(src.documentElement);
     this.fragment = fragment;
     const root = src.documentElement;
     await new Promise((resolve) => {
       this.frame.addEventListener('load', resolve, { once: true });
-      this.frame.srcdoc = skeleton(base, root.getAttribute('lang') || root.getAttribute('xml:lang'), root.getAttribute('dir'));
+      // The chapter's own language, else the book's (from its metadata).
+      this.frame.srcdoc = skeleton(base, root.getAttribute('lang') || root.getAttribute('xml:lang') || lang, root.getAttribute('dir'), title);
     });
     if (gen !== this.generation) return false;
     const doc = this.doc;

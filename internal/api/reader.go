@@ -370,8 +370,12 @@ func (s *Server) define(w http.ResponseWriter, r *http.Request, _ string) {
 
 // ReadInfo is what the web reader needs to open a book.
 type ReadInfo struct {
-	Format   string          `json:"format"`
-	Title    string          `json:"title"`
+	Format string `json:"format"`
+	Title  string `json:"title"`
+	// Language is the book's BCP 47 language from its metadata, empty when
+	// it has none or an unknown one ("und"): the reader marks its pages with
+	// it so screen readers pronounce the text right.
+	Language string          `json:"language,omitempty"`
 	Spine    []ReadSpineItem `json:"spine"`
 	TOC      []TOCEntry      `json:"toc"`
 	Start    int             `json:"start"`
@@ -421,6 +425,9 @@ func (s *Service) ReadInfo(id int64, caller string) (*ReadInfo, error) {
 		return nil, badRequest("the reader opens EPUB, TXT and XTC books; download a %s instead", strings.ToUpper(string(b.Format)))
 	}
 	out := &ReadInfo{Format: string(b.Format), Title: b.DisplayTitle(), Spine: []ReadSpineItem{}, TOC: []TOCEntry{}, Accounts: []string{}}
+	if l := strings.TrimSpace(b.Language); l != "" && !strings.EqualFold(l, "und") {
+		out.Language = l
+	}
 	if s.Progress != nil {
 		if users, err := s.Progress.Users(); err == nil {
 			out.Accounts = users

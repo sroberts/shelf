@@ -2048,6 +2048,10 @@
               "xtc"
             ]
           },
+          "language": {
+            "type": "string",
+            "description": "the book's language (BCP 47), absent when unknown"
+          },
           "title": {
             "type": "string"
           },

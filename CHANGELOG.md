@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Deliveries: queue a book for a reader account, and the reader fetches it from the catalog the next time it checks in, with no sync and no need for the reader to be awake when you queue it. `shelf deliver BOOK [--account NAME]` queues an EPUB, and `shelf deliveries` lists the queue with each book's status (pending, sent, delivered); `shelf deliveries cancel ID` takes one off. The reader's side is `GET /opds/deliveries`, an OPDS feed of its account's waiting books, and `POST /opds/deliveries/{id}/ack` to confirm each one it saved. Both are signed in even with `--open-catalog`. REST gains `/v1/deliveries`, MCP gains `deliver_to_reader`, `list_deliveries` and `cancel_delivery`, and `/v1/me` reports a `deliveries` feature. The queue lives in `progress.db`, follows a book through metadata edits, and goes with an account when it's deleted.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added

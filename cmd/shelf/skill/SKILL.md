@@ -82,6 +82,26 @@ shelf sync --dry-run --prune            # whole library; --prune deletes device 
 - The reader must be awake in File Transfer mode; an unreachable device is an
   error, not a reason to retry in a loop.
 
+## Sending a book to the reader without syncing
+
+A delivery queues a book for a reader account. The reader fetches it from
+`shelf serve`'s catalog the next time it checks in and confirms it saved it;
+nothing is pushed to the device, so it does not need to be awake.
+
+```sh
+shelf deliver id:42                     # to [kosync] user, or the only account
+shelf deliver earthsea --account x4 --json
+shelf deliveries --status pending --json
+shelf deliveries cancel 7               # takes it off the queue; never touches the reader
+```
+
+- EPUB only: the reader downloads nothing else over the catalog.
+- Status is `pending` (not fetched in full), `sent` (fetched, not yet
+  confirmed), or `delivered`. A delivery stuck at `sent` points at the reader
+  (a full card, a file it would not open), not the network.
+- Delivering a book already waiting changes nothing; delivering one already
+  delivered sends it again.
+
 ## Reading progress
 
 The reader pushes positions to `shelf serve` (KOReader sync).

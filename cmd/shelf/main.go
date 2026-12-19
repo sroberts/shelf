@@ -51,6 +51,8 @@ func commands() []*command {
 		cmdDict,
 		cmdSearchIn,
 		cmdHighlights,
+		cmdDeliver,
+		cmdDeliveries,
 		cmdMail,
 		cmdDevices,
 		cmdSync,

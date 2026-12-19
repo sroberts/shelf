@@ -103,6 +103,13 @@ func (s *Service) UpdateBook(id int64, p BookPatch, caller string) (*Book, error
 			return nil, fmt.Errorf("keep highlights: %w", err)
 		}
 	}
+	if s.Deliveries != nil && updated.SHA256 != b.SHA256 {
+		// A queued delivery is fetched by hash; without this the reader
+		// would be offered a book the catalog no longer serves.
+		if err := s.Deliveries.MoveDeliveries(b.SHA256, updated.SHA256); err != nil {
+			return nil, fmt.Errorf("keep deliveries: %w", err)
+		}
+	}
 	_, byDoc := s.progressFor("", caller)
 	out := s.convertOne(updated, byDoc)
 	return &out, nil

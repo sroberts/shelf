@@ -198,6 +198,12 @@ so REST, MCP and the UI cannot drift apart. The UI's contract is `openapi.json`.
   manifest save, and the reader cleans names on its side, so the exact path can't be predicted.
   Only pinned paths join the planner's device map, so nothing else under `/Shelf` can be pruned.
   Every sync path (CLI, `syncrun`, TUI) calls it.
+- **The morning brief (`internal/brief`)** reads mail books by `Identifiers["shelf"]` (`mail:…`)
+  and `AddedUnix`, not by series, because routes rename the series. It is keyed by its own
+  identifier, `brief:YYYY-MM-DD`, rather than by file hash, because the LLM overview differs run
+  to run. `Build` is idempotent per local day, and `Run` catches up within `brief.CatchUp` of a
+  missed time. The section layout is `epub.SimpleBook.Sections`; a book without sections builds
+  byte for byte as before, keeping WriteSimple's determinism promise.
 
 ## Conventions
 

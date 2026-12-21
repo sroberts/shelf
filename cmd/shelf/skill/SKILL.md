@@ -109,6 +109,19 @@ shelf deliveries cancel 7               # takes it off the queue; never touches 
   books that reader fetched under `/Shelf` in place: no second copy, no
   orphan report, no `--prune` deletion.
 
+## Morning brief
+
+`shelf serve` builds one each day at `[brief] time` from the mail imported
+in the last `[brief] lookback` (default 24h), and queues it for the reader.
+
+```sh
+shelf brief --json                      # build today's now; a second run finds it
+shelf brief --no-deliver --no-ai        # build only, without the LLM overview
+```
+
+- One per local day, keyed `urn:shelf:brief:YYYY-MM-DD`, under `Briefs/`.
+- No mail in the window builds nothing (`items: 0`, no `path`).
+
 ## Reading progress
 
 The reader pushes positions to `shelf serve` (KOReader sync).

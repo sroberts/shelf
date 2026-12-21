@@ -53,6 +53,7 @@ func commands() []*command {
 		cmdHighlights,
 		cmdDeliver,
 		cmdDeliveries,
+		cmdBrief,
 		cmdMail,
 		cmdDevices,
 		cmdSync,

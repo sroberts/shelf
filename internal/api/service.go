@@ -8,13 +8,10 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -614,7 +611,7 @@ func (s *Service) convertOne(b *library.Book, byDoc kosync.Positions) Book {
 		SHA256:      b.SHA256,
 		AddedUnix:   b.AddedUnix,
 	}
-	out.Description = description(b.MetaJSON)
+	out.Description = b.Description()
 	out.HasCover = b.HasCover()
 	out.CoverWidth, out.CoverHeight = b.CoverWidth, b.CoverHeight
 	out.Genre, _ = s.genre(b.SHA256)
@@ -639,25 +636,6 @@ func (s *Service) relPath(p string) string {
 	}
 	return filepath.ToSlash(rel)
 }
-
-// description reads the blurb out of the metadata the scan kept. It is not an
-// index column because nothing searches or sorts by it; only a detail view
-// shows it.
-func description(metaJSON string) string {
-	if metaJSON == "" {
-		return ""
-	}
-	var m struct{ Description string }
-	if json.Unmarshal([]byte(metaJSON), &m) != nil {
-		return ""
-	}
-	// EPUB descriptions are often HTML. Clients get text: a client that
-	// rendered the markup would be rendering whatever a book file carried.
-	text := html.UnescapeString(markup.ReplaceAllString(m.Description, " "))
-	return strings.Join(strings.Fields(text), " ")
-}
-
-var markup = regexp.MustCompile(`<[^>]*>`)
 
 func nonNil(s []string) []string {
 	if s == nil {

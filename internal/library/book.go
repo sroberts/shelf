@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"image"
 	_ "image/jpeg" // stored covers are JPEG, or PNG in older indexes
 	_ "image/png"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -112,6 +114,24 @@ func (b *Book) DisplayAuthor() string {
 	}
 	return b.AuthorSort
 }
+
+// Description is the book's blurb as plain text, read from the metadata the
+// scan kept. It is not an index column because nothing searches or sorts by
+// it. EPUB descriptions are often HTML; callers get text, because one that
+// rendered the markup would be rendering whatever a book file carried.
+func (b *Book) Description() string {
+	if b.MetaJSON == "" {
+		return ""
+	}
+	var m struct{ Description string }
+	if json.Unmarshal([]byte(b.MetaJSON), &m) != nil {
+		return ""
+	}
+	text := html.UnescapeString(descriptionMarkup.ReplaceAllString(m.Description, " "))
+	return strings.Join(strings.Fields(text), " ")
+}
+
+var descriptionMarkup = regexp.MustCompile(`<[^>]*>`)
 
 // DownloadName is the file name a book is offered under for download:
 // "Author - Title.ext", made safe as a single path component. A reader that

@@ -48,6 +48,7 @@ type Config struct {
 	Devices []Device `toml:"device"`
 	Convert Convert  `toml:"convert"`
 	Sync    Sync     `toml:"sync"`
+	Brief   Brief    `toml:"brief"`
 
 	// Paths is resolved at load time, not read from the file.
 	Paths Paths `toml:"-"`
@@ -121,6 +122,43 @@ type Sync struct {
 	Prune        bool     `toml:"prune"`
 }
 
+// Brief configures the morning brief `shelf serve` builds each day from the
+// mail it imported, and queues for a reader account.
+type Brief struct {
+	// Time is the local time of day to build it, as "HH:MM". Empty turns
+	// the brief off.
+	Time string `toml:"time"`
+	// Timezone is an IANA name such as "America/New_York". Empty means the
+	// server's local time zone.
+	Timezone string `toml:"timezone"`
+	// Account is the reader account it is delivered to. Empty means
+	// [kosync] user, or the only account there is.
+	Account string `toml:"account"`
+	// Title names each brief; the date is appended. Default "Morning Brief".
+	Title string `toml:"title"`
+	// Lookback is how far back the brief reaches for mail. Default 24h.
+	Lookback Duration `toml:"lookback"`
+}
+
+// BriefClock parses Time into hour and minute, and Timezone into a
+// location. ok is false when the brief is off.
+func (b Brief) BriefClock() (hour, minute int, loc *time.Location, ok bool, err error) {
+	if strings.TrimSpace(b.Time) == "" {
+		return 0, 0, nil, false, nil
+	}
+	t, err := time.Parse("15:04", strings.TrimSpace(b.Time))
+	if err != nil {
+		return 0, 0, nil, false, fmt.Errorf("brief time %q is not HH:MM", b.Time)
+	}
+	loc = time.Local
+	if tz := strings.TrimSpace(b.Timezone); tz != "" {
+		if loc, err = time.LoadLocation(tz); err != nil {
+			return 0, 0, nil, false, fmt.Errorf("brief timezone %q: %w", tz, err)
+		}
+	}
+	return t.Hour(), t.Minute(), loc, true, nil
+}
+
 // Duration wraps time.Duration so TOML can carry human strings like "150ms".
 type Duration struct{ time.Duration }
 
@@ -155,6 +193,7 @@ func Default() Config {
 			MaxRetries:   3,
 			Prune:        false,
 		},
+		Brief: Brief{Title: "Morning Brief", Lookback: Duration{24 * time.Hour}},
 	}
 }
 
@@ -251,6 +290,12 @@ func (c *Config) normalize() error {
 func (c *Config) Validate() error {
 	if c.NamingTemplate == "" {
 		return errors.New("naming_template must not be empty")
+	}
+	if _, _, _, _, err := c.Brief.BriefClock(); err != nil {
+		return err
+	}
+	if c.Brief.Lookback.Duration < 0 {
+		return errors.New("brief lookback must not be negative")
 	}
 
 	seen := make(map[string]bool, len(c.Devices))

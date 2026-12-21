@@ -161,6 +161,9 @@ func (s *Store) EnqueueDelivery(username, sha256, title, source string) (*Delive
 // shelf queued: "shelf:<name>".
 const DeliverySourceShelf = "shelf:"
 
+// DeliverySourceBrief is the source of a morning brief.
+const DeliverySourceBrief = "brief"
+
 // EnqueueNewDelivery queues a book for an account unless it was ever queued
 // for it, and reports whether it queued it.
 //

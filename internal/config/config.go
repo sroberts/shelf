@@ -75,6 +75,11 @@ type Device struct {
 	Optimize  bool      `toml:"optimize"`
 	Profile   string    `toml:"profile"`
 	Mount     string    `toml:"mount"` // SD transport only
+	// ReaderAccount is the account this reader signs in to shelf's catalog
+	// with. It links the deliveries the reader fetched for itself, which it
+	// saves under /Shelf, to this device, so sync neither uploads a second
+	// copy of them nor reports them as files it does not know.
+	ReaderAccount string `toml:"reader_account"`
 }
 
 // Kosync configures reading-progress sync.
@@ -231,6 +236,8 @@ func (c *Config) normalize() error {
 		if d.ChunkSize == 0 {
 			d.ChunkSize = DefaultChunkSize
 		}
+		// As kosync.NormalizeUsername does to the names it stores.
+		d.ReaderAccount = strings.TrimSpace(d.ReaderAccount)
 		if d.Mount != "" {
 			if d.Mount, err = expandHome(d.Mount); err != nil {
 				return err

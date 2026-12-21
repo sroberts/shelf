@@ -188,6 +188,16 @@ so REST, MCP and the UI cannot drift apart. The UI's contract is `openapi.json`.
   kept the file. Admin-side rules (EPUB only, which account by default) are in
   `internal/api/deliveries.go`, and the CLI calls them too. The CrossInk side is designed in
   CrossInk's `docs/development/shelf-deliveries.md`.
+- **Auto-delivery uses `EnqueueNewDelivery`, never `EnqueueDelivery`.** The manual form resends a
+  confirmed book, which an after-every-scan pass would turn into a resend loop. `Service.AutoDeliver`
+  is idempotent, and `shelf serve` runs it on import and on a 15-minute ticker.
+- **Delivered books are pinned at sync time, not at ack time.** `syncrun.PinDeliveries` reads the
+  account's confirmed deliveries and lists `/Shelf` (`sync.DeliveryDir`, the same FAT32 folder as
+  `/shelf`). `sync.PinDelivered` matches by the offered name, ignoring case, else by the one file of
+  the same size, and adds `Entry.Delivered`. Doing it at ack time would race a running sync's
+  manifest save, and the reader cleans names on its side, so the exact path can't be predicted.
+  Only pinned paths join the planner's device map, so nothing else under `/Shelf` can be pruned.
+  Every sync path (CLI, `syncrun`, TUI) calls it.
 
 ## Conventions
 

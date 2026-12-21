@@ -157,6 +157,51 @@ func (s *Store) EnqueueDelivery(username, sha256, title, source string) (*Delive
 	return d, true, nil
 }
 
+// DeliverySourceShelf prefixes the source of a delivery an auto-delivering
+// shelf queued: "shelf:<name>".
+const DeliverySourceShelf = "shelf:"
+
+// EnqueueNewDelivery queues a book for an account unless it was ever queued
+// for it, and reports whether it queued it.
+//
+// This is the automatic form. EnqueueDelivery resends a book the reader
+// already confirmed, which is right when someone asks for it again, but an
+// auto-delivering shelf runs after every scan: resending would deliver every
+// book on it again each time.
+func (s *Store) EnqueueNewDelivery(username, sha256, title, source string) (bool, error) {
+	username = NormalizeUsername(username)
+	if sha256 == "" {
+		return false, errors.New("kosync: delivery needs a book hash")
+	}
+	if source == "" {
+		source = DeliverySourceManual
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRow(`SELECT count(*) FROM users WHERE username = ?`, username).Scan(&exists); err != nil {
+		return false, fmt.Errorf("kosync: read user: %w", err)
+	}
+	if exists == 0 {
+		return false, ErrNoSuchUser
+	}
+	res, err := tx.Exec(`INSERT OR IGNORE INTO deliveries (username, sha256, title, source, enqueued_at)
+		VALUES (?, ?, ?, ?, ?)`, username, sha256, title, source, time.Now().Unix())
+	if err != nil {
+		return false, fmt.Errorf("kosync: queue delivery: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // Deliveries lists deliveries, oldest first. An empty username lists every
 // account's; pendingOnly leaves out the ones the reader has confirmed.
 func (s *Store) Deliveries(username string, pendingOnly bool) ([]Delivery, error) {

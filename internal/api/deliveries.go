@@ -10,6 +10,7 @@ import (
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
 	"github.com/sroberts/shelf/internal/opds"
+	"github.com/sroberts/shelf/internal/syncrun"
 )
 
 // DeliveryStore is the per-account delivery queue; *kosync.Store satisfies
@@ -17,6 +18,9 @@ import (
 // ack) is served by the catalog; this is the side an admin drives.
 type DeliveryStore interface {
 	EnqueueDelivery(username, sha256, title, source string) (*kosync.Delivery, bool, error)
+	// EnqueueNewDelivery queues a book only if it was never queued for the
+	// account: the form an auto-delivering shelf uses.
+	EnqueueNewDelivery(username, sha256, title, source string) (bool, error)
 	Deliveries(username string, pendingOnly bool) ([]kosync.Delivery, error)
 	CancelDelivery(id int64) error
 	// MoveDeliveries follows a metadata edit to the book's new hash.
@@ -115,6 +119,79 @@ func (s *Service) deliverBook(store DeliveryStore, who string, b *library.Book) 
 		return nil, err
 	}
 	return &DeliveryResult{Delivery: s.deliveryView(d), Queued: queued}, nil
+}
+
+// AutoDeliver queues every book on a shelf that has deliver_to set for that
+// account, unless it was ever queued for it, and returns how many it queued.
+//
+// It is idempotent, and cheap enough to run after every scan and import: a
+// book is queued once, and a delivery the reader confirmed is never resent,
+// so deleting a delivered book on the reader keeps it deleted. A book sync
+// already put on that account's reader is left alone, so the reader does not
+// end up with two copies. Only EPUB is queued (see deliverBook).
+//
+// A shelf pointing at an account that no longer exists is skipped, and the
+// others still run; the error names every shelf that could not.
+func (s *Service) AutoDeliver() (int, error) {
+	store := s.Deliveries
+	if store == nil {
+		return 0, nil // deliveries are off; nothing to queue into
+	}
+	shelves, err := s.DB.ListShelves()
+	if err != nil {
+		return 0, err
+	}
+
+	queued := 0
+	var problems []error
+	synced := map[string]map[string]bool{}
+	for _, sh := range shelves {
+		if sh.DeliverTo == "" {
+			continue
+		}
+		who := kosync.NormalizeUsername(sh.DeliverTo)
+		books, err := s.DB.ShelfBooks(sh.Name)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("shelf %q: %w", sh.Name, err))
+			continue
+		}
+		onReader, seen := synced[who]
+		if !seen {
+			onReader = s.syncedTo(who)
+			synced[who] = onReader
+		}
+		source := kosync.DeliverySourceShelf + sh.Name
+		for _, b := range books {
+			if b.Format != library.FormatEPUB || onReader[b.Path] {
+				continue
+			}
+			ok, err := store.EnqueueNewDelivery(who, b.SHA256, b.DisplayTitle(), source)
+			if errors.Is(err, kosync.ErrNoSuchUser) {
+				problems = append(problems, fmt.Errorf("shelf %q delivers to %q, which is not a reader account", sh.Name, who))
+				break
+			}
+			if err != nil {
+				problems = append(problems, fmt.Errorf("shelf %q: %w", sh.Name, err))
+				break
+			}
+			if ok {
+				queued++
+			}
+		}
+	}
+	return queued, errors.Join(problems...)
+}
+
+// syncedTo is SyncedTo, or with none set, what the configured devices'
+// manifests say.
+func (s *Service) syncedTo(account string) map[string]bool {
+	switch {
+	case s.SyncedTo != nil:
+		return s.SyncedTo(account)
+	case s.Sync != nil:
+		return syncrun.SyncedTo(s.Sync.config(), account)
+	}
+	return nil
 }
 
 // ListDeliveries lists deliveries, oldest first, for one account or all of

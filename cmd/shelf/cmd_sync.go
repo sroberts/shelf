@@ -15,6 +15,7 @@ import (
 	"github.com/sroberts/shelf/internal/device"
 	"github.com/sroberts/shelf/internal/library"
 	syncpkg "github.com/sroberts/shelf/internal/sync"
+	"github.com/sroberts/shelf/internal/syncrun"
 	"github.com/sroberts/shelf/internal/target"
 )
 
@@ -93,6 +94,9 @@ var cmdSync = &command{
 		}
 		deviceFiles, err := client.ListRecursive(ctx, root)
 		if err != nil {
+			return err
+		}
+		if err := syncrun.PinDeliveries(ctx, cfg, dev, client, syncrun.IndexLookup(db), manifest, deviceFiles); err != nil {
 			return err
 		}
 

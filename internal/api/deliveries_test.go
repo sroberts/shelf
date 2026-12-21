@@ -214,3 +214,97 @@ func TestDeliveryMCPTools(t *testing.T) {
 		t.Errorf("TXT delivery: %v, want a tool error", r)
 	}
 }
+
+func TestAutoDeliverQueuesAShelfOnce(t *testing.T) {
+	f := newRealFixture(t)
+	store := withDeliveries(t, f, "x4")
+	epub := f.book(t, "A Wizard of Earthsea")
+	txt, err := f.db.ByPath(filepath.Join(f.root, "notes.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.CreateShelf(library.Shelf{Name: "Everything", Kind: library.KindManual, DeliverTo: "x4"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.AddToShelf("Everything", []string{epub.Path, txt.Path}); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := f.svc.AutoDeliver()
+	if err != nil || n != 1 {
+		t.Fatalf("first pass: %d queued, %v; want 1 (the EPUB only)", n, err)
+	}
+	all, _ := store.Deliveries("x4", false)
+	if len(all) != 1 || all[0].SHA256 != epub.SHA256 || all[0].Source != "shelf:Everything" {
+		t.Fatalf("deliveries = %+v", all)
+	}
+
+	// The reader confirms it, then deletes it. Every later pass leaves it be.
+	if err := store.AckDelivery("x4", all[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.svc.AutoDeliver(); err != nil || n != 0 {
+		t.Errorf("second pass: %d queued, %v; want 0", n, err)
+	}
+	if d, _ := store.Delivery("x4", all[0].ID); d.Pending() {
+		t.Error("a confirmed delivery was put back on the queue")
+	}
+}
+
+func TestAutoDeliverSkipsWhatSyncPlaced(t *testing.T) {
+	f := newRealFixture(t)
+	store := withDeliveries(t, f, "x4")
+	epub := f.book(t, "A Wizard of Earthsea")
+	if err := f.db.CreateShelf(library.Shelf{Name: "Fantasy", Kind: library.KindQuery,
+		Query: "author:guin", DeliverTo: "x4"}); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SyncedTo = func(account string) map[string]bool {
+		if account != "x4" {
+			t.Errorf("asked about %q", account)
+		}
+		return map[string]bool{epub.Path: true}
+	}
+	if n, err := f.svc.AutoDeliver(); err != nil || n != 0 {
+		t.Errorf("%d queued, %v; want 0: the reader already has it from a sync", n, err)
+	}
+	if all, _ := store.Deliveries("", false); len(all) != 0 {
+		t.Errorf("deliveries = %+v", all)
+	}
+
+	// The same shelf, once sync has not placed it: queued.
+	f.svc.SyncedTo = func(string) map[string]bool { return nil }
+	if n, err := f.svc.AutoDeliver(); err != nil || n != 1 {
+		t.Errorf("%d queued, %v; want 1", n, err)
+	}
+}
+
+func TestAutoDeliverReportsAMissingAccount(t *testing.T) {
+	f := newRealFixture(t)
+	withDeliveries(t, f, "x4")
+	epub := f.book(t, "A Wizard of Earthsea")
+	for name, to := range map[string]string{"Gone": "kobo", "Fine": "x4"} {
+		if err := f.db.CreateShelf(library.Shelf{Name: name, Kind: library.KindManual, DeliverTo: to}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.AddToShelf(name, []string{epub.Path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := f.svc.AutoDeliver()
+	if n != 1 || err == nil || !strings.Contains(err.Error(), `"kobo"`) {
+		t.Errorf("%d queued, err %v; want the good shelf delivered and the bad one named", n, err)
+	}
+}
+
+func TestShelvesShowWhereTheyDeliver(t *testing.T) {
+	f := newRealFixture(t)
+	if err := f.db.SetShelfDeliverTo("to-read", "x4"); err != nil {
+		t.Fatal(err)
+	}
+	var res struct{ Shelves []Shelf }
+	f.getJSON(t, "/v1/shelves", &res)
+	if len(res.Shelves) != 1 || res.Shelves[0].DeliverTo != "x4" {
+		t.Errorf("shelves = %+v", res.Shelves)
+	}
+}

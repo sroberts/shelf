@@ -2647,6 +2647,10 @@
           },
           "books": {
             "type": "integer"
+          },
+          "deliver_to": {
+            "type": "string",
+            "description": "The reader account every book on the shelf is queued for, once, as it joins the shelf. Set with `shelf shelf deliver-to` or `deliver_to` in shelves.toml."
           }
         }
       },

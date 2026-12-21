@@ -114,6 +114,20 @@ The reader's side is under the catalog, signed in with its reader account, even 
 
 A delivery stays in the feed until it's confirmed, so a download that was cut off, or one the reader couldn't save, comes back next time. Reader firmware that checks in on its own is being designed in CrossInk; until then any OPDS client signed in with the account can fetch the feed.
 
+A shelf can deliver on its own. `shelf shelf deliver-to Mail x4` queues every EPUB on the `Mail` shelf for `x4`, and keeps doing so as books join it. For a query shelf like `series:Mail`, that means each newsletter as it arrives. `shelf serve` checks after every scan and import, and every 15 minutes. Each book is queued once: one the reader confirmed is never sent again, even if you delete it there. `shelf shelf deliver-to Mail --off` stops it, and what's already queued stays queued. Setting `deliver_to = "x4"` on the shelf in `shelves.toml` does the same thing.
+
+Turning delivery on for a large shelf queues all of it at once. The reader fetches a few books per check-in, so they trickle in.
+
+If you also sync that reader, tell shelf which account it signs in with, so the two don't step on each other:
+
+```toml
+[[device]]
+nickname = "x4"
+reader_account = "x4"
+```
+
+With that set, `shelf sync` finds the delivered books the reader saved under `/Shelf` and treats them as already in place. It won't upload a second copy, call them unknown files, or delete them with `--prune`. Auto-delivery also skips books a sync has already put on that reader. A delivered book you delete on the reader is forgotten, not sent again.
+
 ### Web UI
 
 `shelf serve` also serves a web UI at `/`. Open the server's address in a browser and sign in with a shelf account; under Outpost's login gateway you're already signed in. From it you can:

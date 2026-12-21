@@ -555,6 +555,7 @@ func TestVersion2IndexIsMigratedInPlace(t *testing.T) {
 	for _, q := range []string{
 		`ALTER TABLE books DROP COLUMN cover_w`,
 		`ALTER TABLE books DROP COLUMN cover_h`,
+		`ALTER TABLE shelves DROP COLUMN deliver_to`,
 		`PRAGMA user_version=2`,
 	} {
 		if _, err := db.sql.Exec(q); err != nil {

@@ -101,6 +101,13 @@ shelf deliveries cancel 7               # takes it off the queue; never touches 
   (a full card, a file it would not open), not the network.
 - Delivering a book already waiting changes nothing; delivering one already
   delivered sends it again.
+- A shelf can deliver itself: `shelf shelf deliver-to SHELF ACCOUNT` (or
+  `--off`) queues each EPUB on it for that account once, as it joins. A
+  confirmed book is never re-sent. `shelf serve` runs this after scans and
+  imports and every 15 minutes.
+- `reader_account = "ACCOUNT"` on a `[[device]]` makes `shelf sync` leave the
+  books that reader fetched under `/Shelf` in place: no second copy, no
+  orphan report, no `--prune` deletion.
 
 ## Reading progress
 

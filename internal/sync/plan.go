@@ -92,6 +92,11 @@ type LocalBook struct {
 	SHA256 string
 	Size   int64
 
+	// SourceSHA256 is the hash of the library file, before any conversion or
+	// optimization. A book the reader fetched over the catalog got those
+	// bytes, so they are what its manifest entry records. Empty means SHA256.
+	SourceSHA256 string
+
 	// RelPath is the device-relative destination rendered from the naming
 	// template. It is used only for books that are not already pinned.
 	RelPath string
@@ -321,7 +326,7 @@ func Build(in Input) Plan {
 			uploads = append(uploads, uploadOp(book, dest, "missing from device"))
 			neededDirs[dest.Dir()] = true
 
-		case entry.SHA256 != book.SHA256:
+		case entry.SHA256 != book.placedHash(entry):
 			uploads = append(uploads, uploadOp(book, dest, "local file changed"))
 			neededDirs[dest.Dir()] = true
 
@@ -337,7 +342,10 @@ func Build(in Input) Plan {
 			// so their id is known even though nothing is sent. Recording it
 			// lets a manifest written before ids were kept learn them without
 			// re-uploading a pinned book, which would clear its position.
-			if book.DocID != "" && entry.DocID != book.DocID {
+			//
+			// Not for a delivered book: its id is of the library file the
+			// catalog served, and an optimized book's is of other bytes.
+			if book.DocID != "" && entry.DocID != book.DocID && !entry.Delivered {
 				plan.DocIDs = append(plan.DocIDs, DocIDUpdate{
 					LocalPath: book.Path, SHA256: book.SHA256, DocID: book.DocID,
 				})
@@ -356,6 +364,11 @@ func Build(in Input) Plan {
 		if _, onDevice := in.Device[dest]; !onDevice {
 			// Already gone from both sides; just forget it.
 			plan.Drops = append(plan.Drops, e.LocalPath)
+			continue
+		}
+		if e.Delivered {
+			// The reader was sent it on its own; this shelf not holding it
+			// says nothing about whether it should stay.
 			continue
 		}
 
@@ -534,6 +547,16 @@ func withinRoot(root, p device.Path) bool {
 }
 
 // isShelfState reports whether a device path holds shelf's own bookkeeping.
+// placedHash is the hash the manifest should hold for this book's bytes on the
+// device: the library file's for one the reader fetched over the catalog,
+// otherwise the prepared bytes'.
+func (b LocalBook) placedHash(e *Entry) string {
+	if e.Delivered && b.SourceSHA256 != "" {
+		return b.SourceSHA256
+	}
+	return b.SHA256
+}
+
 func isShelfState(p device.Path) bool {
 	return p == device.NewPath(ShelfDir) ||
 		strings.HasPrefix(p.String(), ShelfDir+"/")

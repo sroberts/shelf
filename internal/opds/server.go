@@ -479,12 +479,7 @@ func page(r *http.Request) int {
 // This matches what the firmware would name the file itself, so a book fetched
 // over OPDS and the same book fetched by another client land on the same name.
 func contentDisposition(b *library.Book) string {
-	name := b.DisplayTitle()
-	if a := b.DisplayAuthor(); a != "" {
-		name = a + " - " + name
-	}
-	name = library.SanitizeComponent(name) + extFor(b.Format)
-	return `attachment; filename*=UTF-8''` + url.PathEscape(name)
+	return `attachment; filename*=UTF-8''` + url.PathEscape(b.DownloadName())
 }
 
 // coverType is the media type of a stored cover thumbnail: JPEG, or PNG in an

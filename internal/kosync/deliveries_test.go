@@ -154,3 +154,33 @@ func TestDeleteUserRemovesDeliveries(t *testing.T) {
 		t.Errorf("new account inherited %d deliveries", len(got))
 	}
 }
+
+func TestEnqueueNewDeliveryNeverResends(t *testing.T) {
+	s := storeWithReader(t, "x4")
+	queued, err := s.EnqueueNewDelivery("x4", "abc", "Title", DeliverySourceShelf+"Mail")
+	if err != nil || !queued {
+		t.Fatalf("first: queued=%v err=%v", queued, err)
+	}
+	all, _ := s.Deliveries("x4", false)
+	if len(all) != 1 || all[0].Source != "shelf:Mail" {
+		t.Fatalf("deliveries = %+v", all)
+	}
+	if err := s.AckDelivery("x4", all[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Confirmed, then asked for again automatically: still confirmed. The
+	// manual form would put it back on the queue.
+	queued, err = s.EnqueueNewDelivery("x4", "abc", "Title", DeliverySourceShelf+"Other")
+	if err != nil || queued {
+		t.Fatalf("again: queued=%v err=%v", queued, err)
+	}
+	d, _ := s.Delivery("x4", all[0].ID)
+	if d.Pending() || d.Source != "shelf:Mail" {
+		t.Errorf("after a second automatic enqueue: %+v", d)
+	}
+
+	if _, err := s.EnqueueNewDelivery("nobody", "abc", "Title", ""); !errors.Is(err, ErrNoSuchUser) {
+		t.Errorf("unknown account: err = %v, want ErrNoSuchUser", err)
+	}
+}

@@ -36,6 +36,9 @@ type SyncService struct {
 	Push Notifier
 	// Log records each job's start and end; nil discards.
 	Log *slog.Logger
+	// Lookup resolves the books a device's reader fetched for itself, so a
+	// sync leaves them where the reader saved them; nil skips that.
+	Lookup syncrun.BookLookup
 
 	ctx context.Context
 	wg  sync.WaitGroup
@@ -374,7 +377,7 @@ func (ss *SyncService) run(ctx context.Context, j *job, cfg *config.Config, dev 
 			return sessionAdapter{s}, nil
 		}
 	}
-	session, err := prepare(ctx, cfg, dev, list, syncrun.Options{Prune: req.Prune})
+	session, err := prepare(ctx, cfg, dev, list, syncrun.Options{Prune: req.Prune, Lookup: ss.Lookup})
 	if err != nil {
 		finish(JobFailed, err)
 		return

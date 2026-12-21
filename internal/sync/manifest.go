@@ -62,6 +62,13 @@ type Entry struct {
 	// position could never be joined back to its book. Absent in manifests
 	// written before it was recorded; the next sync fills it in.
 	DocID string `json:"doc_id,omitempty"`
+
+	// Delivered marks a book the reader fetched for itself from shelf's
+	// deliveries feed, rather than one sync uploaded. Its path is where the
+	// reader saved it, and its hash is of the library file as served. Sync
+	// keeps it in place but never removes it: it is not part of any shelf
+	// being synced, and pruning it would delete a book the reader was sent.
+	Delivered bool `json:"delivered,omitempty"`
 }
 
 // NewManifest creates an empty manifest with a fresh device identity.

@@ -24,6 +24,7 @@ import (
 	"github.com/sroberts/shelf/internal/opds"
 	"github.com/sroberts/shelf/internal/outpost"
 	"github.com/sroberts/shelf/internal/push"
+	"github.com/sroberts/shelf/internal/syncrun"
 	"github.com/sroberts/shelf/internal/ui"
 )
 
@@ -329,6 +330,9 @@ var cmdServe = &command{
 		}
 		svc.Sync = api.NewSyncService(bgCtx, cfg, configFile)
 		svc.Sync.Log = logger
+		// A sync leaves the books a reader fetched for itself where it saved
+		// them, rather than sending a second copy.
+		svc.Sync.Lookup = syncrun.IndexLookup(db)
 		// Notifications (spec §17), when Outpost gives shelf any: a sync
 		// tells whoever started it how it went. A nil *push.Client must not
 		// become a non-nil Notifier, so it is assigned only when present.
@@ -352,17 +356,32 @@ var cmdServe = &command{
 		if classifier != nil {
 			bg.Go(func() { runClassifier(bgCtx, logger, classifier, enrich) })
 		}
+		// deliver asks for an auto-delivery pass: the shelves with
+		// deliver_to queue whatever they hold that their reader has not had.
+		// Buffered and never blocking, as enrich is.
+		deliver := make(chan struct{}, 1)
+		kickDeliver := func() {
+			select {
+			case deliver <- struct{}{}:
+			default:
+			}
+		}
+		bg.Go(func() { runAutoDeliver(bgCtx, logger, svc, deliver) })
+		imported := func() {
+			kick()
+			kickDeliver()
+		}
 		if *scan {
 			bg.Go(func() {
 				scanLibrary(bgCtx, logger, db, cfg)
-				kick()
+				imported()
 			})
 		} else {
-			kick()
+			imported()
 		}
-		svc.OnImport = kick
+		svc.OnImport = imported
 		if poller != nil {
-			poller.OnImport = kick
+			poller.OnImport = imported
 			bg.Go(func() { poller.Run(bgCtx) })
 		}
 
@@ -515,6 +534,34 @@ func runClassifier(ctx context.Context, logger *slog.Logger, c *ai.Classifier, e
 		}
 		if err := c.Run(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("genre classification failed", "err", err)
+		}
+	}
+}
+
+// autoDeliverInterval is how often auto-delivery runs with nothing imported.
+// A query shelf's contents also change when a book's metadata or genres do,
+// which no import announces, and `shelf shelf deliver-to` edits the index
+// from another process.
+const autoDeliverInterval = 15 * time.Minute
+
+// runAutoDeliver queues the auto-delivering shelves' new books after every
+// scan and import, and on a timer.
+func runAutoDeliver(ctx context.Context, logger *slog.Logger, svc *api.Service, deliver <-chan struct{}) {
+	tick := time.NewTicker(autoDeliverInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deliver:
+		case <-tick.C:
+		}
+		n, err := svc.AutoDeliver()
+		if n > 0 {
+			logger.Info("queued deliveries from shelves", "books", n)
+		}
+		if err != nil {
+			logger.Warn("auto-delivery incomplete", "err", err)
 		}
 	}
 }

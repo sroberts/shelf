@@ -37,6 +37,10 @@ type Shelf struct {
 	// Members holds book paths for manual shelves. Paths, not index ids,
 	// because the index is a cache that can be rebuilt from scratch.
 	Members []string `toml:"members,omitempty"`
+	// DeliverTo names a reader account. Every book on the shelf is queued for
+	// it, once, so the reader fetches it on its next check-in. Empty for a
+	// shelf that only syncs.
+	DeliverTo string `toml:"deliver_to,omitempty"`
 }
 
 // shelvesFile is the on-disk TOML form.
@@ -87,8 +91,8 @@ func (db *DB) LoadShelves(path string) error {
 
 		var id int64
 		err := tx.QueryRow(
-			`INSERT INTO shelves (name, query, kind) VALUES (?,?,?) RETURNING id`,
-			s.Name, s.Query, string(s.Kind)).Scan(&id)
+			`INSERT INTO shelves (name, query, kind, deliver_to) VALUES (?,?,?,?) RETURNING id`,
+			s.Name, s.Query, string(s.Kind), nullString(s.DeliverTo)).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("insert shelf %q: %w", s.Name, err)
 		}
@@ -205,12 +209,33 @@ func (db *DB) CreateShelf(s Shelf) error {
 	}
 
 	_, err := db.sql.Exec(
-		`INSERT INTO shelves (name, query, kind) VALUES (?,?,?)`,
-		s.Name, s.Query, string(s.Kind))
+		`INSERT INTO shelves (name, query, kind, deliver_to) VALUES (?,?,?,?)`,
+		s.Name, s.Query, string(s.Kind), nullString(s.DeliverTo))
 	if err != nil {
 		return fmt.Errorf("create shelf %q: %w", s.Name, err)
 	}
 	return nil
+}
+
+// SetShelfDeliverTo sets the reader account a shelf's books are queued for.
+// An empty account stops deliveries; what was already queued stays queued.
+func (db *DB) SetShelfDeliverTo(name, account string) error {
+	res, err := db.sql.Exec(`UPDATE shelves SET deliver_to = ? WHERE name = ?`, nullString(account), name)
+	if err != nil {
+		return fmt.Errorf("set delivery for shelf %q: %w", name, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: %s", ErrShelfNotFound, name)
+	}
+	return nil
+}
+
+// nullString stores an empty string as NULL.
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // DeleteShelf removes a shelf by name.
@@ -228,7 +253,7 @@ func (db *DB) DeleteShelf(name string) error {
 // ListShelves returns every shelf, sorted by name.
 func (db *DB) ListShelves() ([]*Shelf, error) {
 	rows, err := db.sql.Query(
-		`SELECT id, name, COALESCE(query, ''), kind FROM shelves ORDER BY name COLLATE NOCASE`)
+		`SELECT id, name, COALESCE(query, ''), kind, COALESCE(deliver_to, '') FROM shelves ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return nil, fmt.Errorf("list shelves: %w", err)
 	}
@@ -238,7 +263,7 @@ func (db *DB) ListShelves() ([]*Shelf, error) {
 	for rows.Next() {
 		var s Shelf
 		var kind string
-		if err := rows.Scan(&s.ID, &s.Name, &s.Query, &kind); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.Query, &kind, &s.DeliverTo); err != nil {
 			return nil, err
 		}
 		s.Kind = ShelfKind(kind)
@@ -252,8 +277,8 @@ func (db *DB) GetShelf(name string) (*Shelf, error) {
 	var s Shelf
 	var kind string
 	err := db.sql.QueryRow(
-		`SELECT id, name, COALESCE(query, ''), kind FROM shelves WHERE name = ?`, name).
-		Scan(&s.ID, &s.Name, &s.Query, &kind)
+		`SELECT id, name, COALESCE(query, ''), kind, COALESCE(deliver_to, '') FROM shelves WHERE name = ?`, name).
+		Scan(&s.ID, &s.Name, &s.Query, &kind, &s.DeliverTo)
 	if errors.Is(err, errNoRows) {
 		return nil, fmt.Errorf("%w: %s", ErrShelfNotFound, name)
 	}

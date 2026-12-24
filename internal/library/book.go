@@ -113,6 +113,22 @@ func (b *Book) DisplayAuthor() string {
 	return b.AuthorSort
 }
 
+// DownloadName is the file name a book is offered under for download:
+// "Author - Title.ext", made safe as a single path component. A reader that
+// keeps the server's name saves it under this, so sync can find a delivered
+// book on the card.
+func (b *Book) DownloadName() string {
+	name := b.DisplayTitle()
+	if a := b.DisplayAuthor(); a != "" {
+		name = a + " - " + name
+	}
+	ext := ""
+	if b.Format != "" {
+		ext = "." + string(b.Format)
+	}
+	return SanitizeComponent(name) + ext
+}
+
 // tagsFlat renders tags for the full-text index.
 func (b *Book) tagsFlat() string { return strings.Join(b.Tags, " ") }
 

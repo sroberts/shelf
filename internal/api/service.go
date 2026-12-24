@@ -106,6 +106,10 @@ type Service struct {
 	// converted book are not the library file. Nil derives them from Sync's
 	// devices; with no Sync either, a book joins by its own id only.
 	ManifestPaths func() []string
+	// SyncedTo reports which library files sync has already put on the
+	// reader an account signs in from, so an auto-delivering shelf does not
+	// send a second copy of them. Nil means none.
+	SyncedTo func(account string) map[string]bool
 
 	aliasMu  sync.Mutex
 	aliases  kosync.Aliases
@@ -187,6 +191,8 @@ type Shelf struct {
 	Kind  string `json:"kind"`
 	Query string `json:"query,omitempty"`
 	Books int    `json:"books"`
+	// DeliverTo is the reader account the shelf's books are queued for.
+	DeliverTo string `json:"deliver_to,omitempty"`
 }
 
 // ShelfDetail is a shelf with its books.
@@ -391,7 +397,7 @@ func (s *Service) Shelf(name, user, caller string) (*ShelfDetail, error) {
 }
 
 func shelfSummary(sh *library.Shelf, n int) Shelf {
-	return Shelf{Name: sh.Name, Kind: string(sh.Kind), Query: sh.Query, Books: n}
+	return Shelf{Name: sh.Name, Kind: string(sh.Kind), Query: sh.Query, Books: n, DeliverTo: sh.DeliverTo}
 }
 
 // AddToShelf adds books to a manual shelf.

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"text/tabwriter"
 
+	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
 	"github.com/sroberts/shelf/internal/target"
 )
@@ -14,10 +15,10 @@ import (
 var cmdShelf = &command{
 	name:    "shelf",
 	summary: "manage shelves (saved queries or explicit sets)",
-	usage:   "shelf create|ls|rm|show|add|remove ...",
+	usage:   "shelf create|ls|rm|show|add|remove|deliver-to ...",
 	run: func(ctx context.Context, a *app, args []string) error {
 		if len(args) == 0 {
-			return fmt.Errorf("%w: expected a subcommand (create, ls, rm, show, add, remove)", errUsage)
+			return fmt.Errorf("%w: expected a subcommand (create, ls, rm, show, add, remove, deliver-to)", errUsage)
 		}
 
 		switch args[0] {
@@ -33,6 +34,8 @@ var cmdShelf = &command{
 			return shelfAdd(a, args[1:])
 		case "remove":
 			return shelfRemoveBooks(a, args[1:])
+		case "deliver-to":
+			return shelfDeliverTo(a, args[1:])
 		default:
 			return fmt.Errorf("%w: unknown subcommand %q", errUsage, args[0])
 		}
@@ -43,6 +46,7 @@ func shelfCreate(a *app, args []string) error {
 	fs := newFlagSet("shelf create")
 	query := fs.String("query", "", "saved search defining the shelf")
 	manual := fs.Bool("manual", false, "create an explicit set instead of a saved query")
+	deliverTo := fs.String("deliver-to", "", "reader account to queue every book on the shelf for")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -62,7 +66,11 @@ func shelfCreate(a *app, args []string) error {
 	if *manual {
 		kind = library.KindManual
 	}
-	if err := db.CreateShelf(library.Shelf{Name: fs.Arg(0), Kind: kind, Query: *query}); err != nil {
+	account, err := deliveryAccountFor(a, *deliverTo)
+	if err != nil {
+		return err
+	}
+	if err := db.CreateShelf(library.Shelf{Name: fs.Arg(0), Kind: kind, Query: *query, DeliverTo: account}); err != nil {
 		return err
 	}
 	if err := a.saveShelves(); err != nil {
@@ -93,11 +101,12 @@ func shelfList(a *app, args []string) error {
 		for _, s := range shelves {
 			books, _ := db.ShelfBooks(s.Name)
 			if err := emitJSON(struct {
-				Name  string `json:"name"`
-				Kind  string `json:"kind"`
-				Query string `json:"query,omitempty"`
-				Books int    `json:"books"`
-			}{s.Name, string(s.Kind), s.Query, len(books)}); err != nil {
+				Name      string `json:"name"`
+				Kind      string `json:"kind"`
+				Query     string `json:"query,omitempty"`
+				Books     int    `json:"books"`
+				DeliverTo string `json:"deliver_to,omitempty"`
+			}{s.Name, string(s.Kind), s.Query, len(books), s.DeliverTo}); err != nil {
 				return err
 			}
 		}
@@ -110,12 +119,77 @@ func shelfList(a *app, args []string) error {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tKIND\tBOOKS\tQUERY")
+	fmt.Fprintln(w, "NAME\tKIND\tBOOKS\tDELIVERS TO\tQUERY")
 	for _, s := range shelves {
 		books, _ := db.ShelfBooks(s.Name)
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", s.Name, s.Kind, len(books), s.Query)
+		to := s.DeliverTo
+		if to == "" {
+			to = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", s.Name, s.Kind, len(books), to, s.Query)
 	}
 	return w.Flush()
+}
+
+// shelfDeliverTo turns a shelf's automatic delivery on or off.
+func shelfDeliverTo(a *app, args []string) error {
+	fs := newFlagSet("shelf deliver-to")
+	off := fs.Bool("off", false, "stop queuing the shelf's books; what is already queued stays queued")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *off && fs.NArg() != 1 || !*off && fs.NArg() != 2 {
+		return fmt.Errorf("%w: expected a shelf name and a reader account, or a shelf name and --off", errUsage)
+	}
+
+	account := ""
+	if !*off {
+		var err error
+		if account, err = deliveryAccountFor(a, fs.Arg(1)); err != nil {
+			return err
+		}
+	}
+	db, err := a.index()
+	if err != nil {
+		return err
+	}
+	if err := db.SetShelfDeliverTo(fs.Arg(0), account); err != nil {
+		return err
+	}
+	if err := a.saveShelves(); err != nil {
+		return err
+	}
+	if *off {
+		fmt.Printf("shelf %q no longer delivers\n", fs.Arg(0))
+		return nil
+	}
+	fmt.Printf("shelf %q delivers to %s; shelf serve queues its books within 15 minutes, or sooner after a scan or import\n",
+		fs.Arg(0), account)
+	return nil
+}
+
+// deliveryAccountFor checks that a reader account exists before a shelf is
+// pointed at it: a typo would otherwise queue nothing, silently, forever.
+func deliveryAccountFor(a *app, account string) (string, error) {
+	account = kosync.NormalizeUsername(account)
+	if account == "" {
+		return "", nil
+	}
+	store, err := a.progressStore()
+	if err != nil {
+		return "", err
+	}
+	defer store.Close()
+	users, err := store.UserList()
+	if err != nil {
+		return "", err
+	}
+	for _, u := range users {
+		if u.Username == account {
+			return account, nil
+		}
+	}
+	return "", fmt.Errorf("no reader account called %q (see shelf user ls)", account)
 }
 
 func shelfRemove(a *app, args []string) error {

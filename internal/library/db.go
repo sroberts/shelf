@@ -72,7 +72,9 @@ CREATE TABLE shelves (
   id    INTEGER PRIMARY KEY,
   name  TEXT NOT NULL UNIQUE,
   query TEXT,
-  kind  TEXT NOT NULL
+  kind  TEXT NOT NULL,
+  -- The reader account the shelf's books are queued for, if any.
+  deliver_to TEXT
 );
 CREATE TABLE shelf_members (
   shelf_id INTEGER NOT NULL REFERENCES shelves(id) ON DELETE CASCADE,
@@ -110,7 +112,7 @@ END;
 // place (see migrations). A rebuild is not free: until the next scan finishes,
 // a shelf edit saves shelves.toml without the members not yet re-indexed
 // (issue 57), and the scan re-reads every cover in the library.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // DB is an open library index.
 type DB struct {
@@ -252,6 +254,15 @@ func (db *DB) Count() (int, error) {
 // adds to the schema, so nothing already indexed has to be read again.
 var migrations = map[int]func(tx *sql.Tx) error{
 	2: addCoverSize,
+	3: addShelfDeliverTo,
+}
+
+// addShelfDeliverTo adds the reader account a shelf delivers to. Nothing
+// already indexed needs filling: LoadShelves rewrites the shelves from
+// shelves.toml on every open.
+func addShelfDeliverTo(tx *sql.Tx) error {
+	_, err := tx.Exec(`ALTER TABLE shelves ADD COLUMN deliver_to TEXT`)
+	return err
 }
 
 func (db *DB) migrate(from int) error {

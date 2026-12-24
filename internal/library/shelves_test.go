@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -419,4 +420,38 @@ func readFile(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestDeliverToRoundTripsThroughTheFile(t *testing.T) {
+	db := openTestDB(t)
+	path := filepath.Join(t.TempDir(), "shelves.toml")
+	if err := db.CreateShelf(Shelf{Name: "Mail", Kind: KindQuery, Query: "series:Mail", DeliverTo: "x4"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateShelf(Shelf{Name: "Later", Kind: KindManual}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveShelves(path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `deliver_to = "x4"`) || strings.Count(string(data), "deliver_to") != 1 {
+		t.Errorf("shelves.toml:\n%s", data)
+	}
+
+	if err := db.SetShelfDeliverTo("Mail", ""); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := db.GetShelf("Mail"); s.DeliverTo != "" {
+		t.Errorf("after turning it off: %+v", s)
+	}
+	if err := db.LoadShelves(path); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := db.GetShelf("Mail"); s.DeliverTo != "x4" {
+		t.Errorf("after reloading the file: %+v", s)
+	}
+	if err := db.SetShelfDeliverTo("nope", "x4"); !errors.Is(err, ErrShelfNotFound) {
+		t.Errorf("unknown shelf: err = %v", err)
+	}
 }

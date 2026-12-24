@@ -151,9 +151,10 @@ func (p *Preparer) prepareOne(ctx context.Context, c Candidate) (*LocalBook, str
 	format := strings.ToLower(strings.TrimPrefix(c.Format, "."))
 
 	book := LocalBook{
-		Path:   c.Path,
-		SHA256: c.SHA256,
-		Size:   c.Size,
+		Path:         c.Path,
+		SHA256:       c.SHA256,
+		Size:         c.Size,
+		SourceSHA256: c.SHA256,
 	}
 	var note string
 

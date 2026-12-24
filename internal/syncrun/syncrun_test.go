@@ -10,6 +10,7 @@ import (
 
 	"github.com/sroberts/shelf/internal/config"
 	"github.com/sroberts/shelf/internal/epub"
+	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
 	syncpkg "github.com/sroberts/shelf/internal/sync"
 )
@@ -124,5 +125,98 @@ func TestPrepareChangesNothingOnTheDevice(t *testing.T) {
 	}
 	if _, err := os.Stat(cfg.Paths.DeviceStateFile(dev.Nickname)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a preview saved a manifest: %v", err)
+	}
+}
+
+// A book the reader fetched over the deliveries feed is on the card already,
+// under /Shelf. Syncing a shelf that also holds it must not send it again,
+// and pruning must not delete it.
+func TestSyncLeavesADeliveredBookWhereTheReaderSavedIt(t *testing.T) {
+	cfg, dev, books, card := fixture(t)
+	ctx := context.Background()
+	dev.ReaderAccount = "x4"
+
+	var first *library.Book
+	for _, b := range books {
+		if b.Title == "First Light" {
+			first = b
+		}
+	}
+	data, err := os.ReadFile(first.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the reader does: save the served bytes under the offered name.
+	// A card the reader has written to also has its own cache folder.
+	for _, dir := range []string{"Shelf", ".crosspoint"} {
+		if err := os.MkdirAll(filepath.Join(card, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := filepath.Join(card, "Shelf", first.DownloadName())
+	if err := os.WriteFile(saved, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := kosync.OpenStore(cfg.Paths.ProgressFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateUser("x4", kosync.PasswordKey("pw")); err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := store.EnqueueDelivery("x4", first.SHA256, first.Title, "")
+	if err == nil {
+		err = store.AckDelivery("x4", d.ID)
+	}
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lookup := func(sum string) (*library.Book, error) {
+		for _, b := range books {
+			if b.SHA256 == sum {
+				return b, nil
+			}
+		}
+		return nil, nil
+	}
+	opts := Options{Prune: true, Lookup: lookup}
+
+	s, err := Prepare(ctx, cfg, dev, books, opts)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if _, uploads, deletes, _ := s.Plan.Counts(); uploads != 1 || deletes != 0 || s.Plan.Unchanged != 1 {
+		t.Fatalf("uploads %d, deletes %d, unchanged %d; want only Second Wind sent: %v",
+			uploads, deletes, s.Plan.Unchanged, s.Plan.Ops)
+	}
+	if _, err := s.Execute(ctx, nil); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(card, "Books", "Test Author", "First Light.epub")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a second copy was sent: %v", err)
+	}
+
+	// Next time, syncing only the other book with --prune: the delivered one
+	// stays, and nothing under /Shelf is called an orphan, shelf's own state
+	// included.
+	var second []*library.Book
+	for _, b := range books {
+		if b != first {
+			second = append(second, b)
+		}
+	}
+	again, err := Prepare(ctx, cfg, dev, second, opts)
+	if err != nil {
+		t.Fatalf("prepare again: %v", err)
+	}
+	if !again.Plan.IsEmpty() || len(again.Plan.Orphans) != 0 || len(again.Plan.Warnings) != 0 {
+		t.Errorf("second plan: ops %v, orphans %v, warnings %v; want nothing",
+			again.Plan.Ops, again.Plan.Orphans, again.Plan.Warnings)
+	}
+	if _, err := os.Stat(saved); err != nil {
+		t.Errorf("the delivered book is gone: %v", err)
 	}
 }

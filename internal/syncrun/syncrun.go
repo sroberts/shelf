@@ -32,6 +32,11 @@ type Options struct {
 	Prune bool
 	// RespectDeviceDeletes treats a book deleted on the device as intended.
 	RespectDeviceDeletes bool
+
+	// Lookup resolves the books the reader fetched for itself, so they are
+	// pinned where it saved them (PinDeliveries). Set by the server, not by
+	// the remote caller; nil skips that.
+	Lookup BookLookup
 }
 
 // Session is a planned sync with its device open, ready to execute once.
@@ -82,6 +87,9 @@ func Prepare(ctx context.Context, cfg *config.Config, dev config.Device, books [
 
 	deviceFiles, err := client.ListRecursive(ctx, root)
 	if err != nil {
+		return nil, err
+	}
+	if err := PinDeliveries(ctx, cfg, dev, client, opts.Lookup, manifest, deviceFiles); err != nil {
 		return nil, err
 	}
 

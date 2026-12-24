@@ -16,6 +16,7 @@ import (
 	"github.com/sroberts/shelf/internal/device"
 	"github.com/sroberts/shelf/internal/library"
 	syncpkg "github.com/sroberts/shelf/internal/sync"
+	"github.com/sroberts/shelf/internal/syncrun"
 	"github.com/sroberts/shelf/internal/target"
 )
 
@@ -150,6 +151,9 @@ func (m syncModel) buildPlan(ctx context.Context, books []*library.Book) tea.Cmd
 
 		deviceFiles, err := client.ListRecursive(ctx, root)
 		if err != nil {
+			return errMsg{err}
+		}
+		if err := syncrun.PinDeliveries(ctx, cfg, dev, client, syncrun.IndexLookup(app.DB), manifest, deviceFiles); err != nil {
 			return errMsg{err}
 		}
 

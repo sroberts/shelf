@@ -31,6 +31,8 @@ type fwEntry struct {
 	Author string
 	Href   string
 	ID     string
+	// Brief is set by <category scheme="urn:shelf:source" term="brief"/>.
+	Brief bool
 }
 
 type fwParseResult struct {
@@ -149,6 +151,10 @@ func fwParse(doc []byte) (fwParseResult, error) {
 			case name == "id":
 				inID = true
 				text.Reset()
+			case name == "category":
+				if attr(t, "scheme") == SourceScheme && attr(t, "term") == SourceBrief {
+					current.Brief = true
+				}
 			}
 
 		case xml.CharData:

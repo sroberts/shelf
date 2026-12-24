@@ -165,6 +165,14 @@ func (c *Catalog) Deliveries(pending []kosync.Delivery) (*Feed, error) {
 	return f, nil
 }
 
+// SourceScheme is the category scheme that names why a delivery was queued.
+// The firmware reads one term from it, SourceBrief, and files a morning brief
+// apart from other books so it can open the newest and prune the rest.
+const (
+	SourceScheme = "urn:shelf:source"
+	SourceBrief  = "brief"
+)
+
 // deliveryEntry is a book entry whose id and acquisition link name the
 // delivery rather than the book, so the download and the ack are counted
 // against the right row.
@@ -175,6 +183,9 @@ func (c *Catalog) deliveryEntry(d kosync.Delivery, b *library.Book) Entry {
 		if e.Links[i].Rel == RelAcquisition {
 			e.Links[i].Href = DeliveryHref(d.ID)
 		}
+	}
+	if d.Source == kosync.DeliverySourceBrief {
+		e.Categories = append(e.Categories, Category{Scheme: SourceScheme, Term: SourceBrief})
 	}
 	return e
 }

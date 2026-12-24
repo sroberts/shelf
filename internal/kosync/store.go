@@ -148,6 +148,9 @@ func (s *Store) ensureSelfRegistered() error {
 	if err := s.ensureHighlights(); err != nil {
 		return err
 	}
+	if err := s.ensureDeliveries(); err != nil {
+		return err
+	}
 	return s.ensureAdmins()
 }
 
@@ -428,6 +431,9 @@ func (s *Store) DeleteUser(username string) error {
 		return fmt.Errorf("kosync: delete progress: %w", err)
 	}
 	if err := deleteUserHighlights(tx, username); err != nil {
+		return err
+	}
+	if err := deleteUserDeliveries(tx, username); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM self_registered WHERE username = ?`, username); err != nil {

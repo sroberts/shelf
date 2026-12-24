@@ -179,7 +179,15 @@ so REST, MCP and the UI cannot drift apart. The UI's contract is `openapi.json`.
   is a command that never returns.
 - Known gaps: the TUI cannot delete a shelf or choose `--prune` per sync (it follows config). The TUI
   has no reader, search inside a book or highlights; reading is the web UI's, and the CLI and MCP
-  have the lookups (`search-in`, `highlights`, `define`).
+  have the lookups (`search-in`, `highlights`, `define`). Deliveries are CLI, REST and MCP only for
+  now: neither the web UI nor the TUI can queue or list them yet (`/v1/me` reports the feature for
+  when the UI does).
+- **Deliveries live in `progress.db`**, beside highlights, keyed by account and book SHA-256. The
+  reader fetches them over the catalog (`internal/opds/deliveries.go`) and acks each one it saved;
+  only the ack takes a delivery off the feed, because a complete send does not prove the reader
+  kept the file. Admin-side rules (EPUB only, which account by default) are in
+  `internal/api/deliveries.go`, and the CLI calls them too. The CrossInk side is designed in
+  CrossInk's `docs/development/shelf-deliveries.md`.
 
 ## Conventions
 

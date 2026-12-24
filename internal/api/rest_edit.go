@@ -28,6 +28,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, user string) {
 	info.Features.Upload = s.svc.ImportTemplate != "" && s.svc.StageDir != ""
 	info.Features.AI = info.Features.AI || s.svc.Genres != nil
 	info.Features.Accounts = s.svc.AccountDB != nil
+	info.Features.Deliveries = s.svc.Deliveries != nil && info.Features.OPDS
 	writeJSON(w, http.StatusOK, Me{User: user, Info: info, Version: s.svc.Version, ProgressUser: who})
 }
 

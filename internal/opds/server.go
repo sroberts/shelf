@@ -51,6 +51,15 @@ type Server struct {
 	// The catalog is one of the reader's public paths, so under Funnel it is
 	// on the internet.
 	Limiter *kosync.Limiter
+
+	// Deliveries, when set, serves each account the books queued for it
+	// under /opds/deliveries. Nil answers those paths 404.
+	Deliveries DeliveryStore
+
+	// Accounts checks passwords for the deliveries paths when Auth is nil.
+	// A delivery belongs to an account, so those paths need to know who is
+	// asking even when the rest of the catalog is open to anyone.
+	Accounts PasswordChecker
 }
 
 // NewServer builds a server over a catalog.
@@ -88,6 +97,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /opds/cover/{sum}", s.authed(s.handleCover))
 	mux.HandleFunc("GET /opds/thumb/{sum}", s.authed(s.handleCover))
 
+	mux.HandleFunc("GET /opds/deliveries", s.account(s.handleDeliveries))
+	mux.HandleFunc("GET /opds/deliveries/{name}", s.account(s.handleDeliveryFile))
+	mux.HandleFunc("POST /opds/deliveries/{id}/ack", s.account(s.handleDeliveryAck))
+
 	return mux
 }
 
@@ -102,23 +115,27 @@ func (s *Server) feed(fn feedFunc) http.HandlerFunc {
 			s.fail(w, r, err)
 			return
 		}
-
-		body, err := f.Render()
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-
-		// Content type distinguishes navigation from acquisition, which is how
-		// standard clients decide whether to render a list of links or a
-		// bookshelf. The firmware ignores the header and looks at the entries.
-		kind := NavigationType
-		if hasBooks(f) {
-			kind = AcquisitionFeedType
-		}
-		w.Header().Set("Content-Type", kind)
-		w.Write(body)
+		s.writeFeed(w, r, f)
 	})
+}
+
+// writeFeed renders a feed with the content type its entries call for.
+func (s *Server) writeFeed(w http.ResponseWriter, r *http.Request, f *Feed) {
+	body, err := f.Render()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+
+	// Content type distinguishes navigation from acquisition, which is how
+	// standard clients decide whether to render a list of links or a
+	// bookshelf. The firmware ignores the header and looks at the entries.
+	kind := NavigationType
+	if hasBooks(f) {
+		kind = AcquisitionFeedType
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Write(body)
 }
 
 // authed requires HTTP Basic credentials when Auth is set.
@@ -128,36 +145,43 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		if s.Identify != nil {
-			if _, ok := s.Identify(r); ok {
-				next(w, r)
-				return
-			}
+		if _, ok := s.signIn(w, r, s.Auth); ok {
+			next(w, r)
 		}
-
-		username, password, ok := r.BasicAuth()
-		if !ok {
-			s.challenge(w)
-			return
-		}
-		if !s.Limiter.Allowed(r) {
-			s.log.Warn("too many failed sign-ins; refusing", "remote", kosync.ClientIP(r))
-			w.Header().Set("Retry-After", strconv.Itoa(s.Limiter.RetryAfter()))
-			http.Error(w, "too many attempts; try again later", http.StatusTooManyRequests)
-			return
-		}
-		if err := s.Auth.CheckPassword(username, password); err != nil {
-			s.Limiter.Failed(r)
-			// Same log-versus-response split as kosync: the operator needs the
-			// attempted username, the client gets nothing to enumerate with.
-			s.log.Info("opds authentication failed",
-				"username", username, "remote", r.RemoteAddr, "err", err)
-			s.challenge(w)
-			return
-		}
-		s.Limiter.Succeeded(r)
-		next(w, r)
 	}
+}
+
+// signIn works out who is asking, by the front proxy's word or by Basic
+// against check. On failure it has already written the response.
+func (s *Server) signIn(w http.ResponseWriter, r *http.Request, check PasswordChecker) (string, bool) {
+	if s.Identify != nil {
+		if user, ok := s.Identify(r); ok {
+			return user, true
+		}
+	}
+
+	username, password, ok := r.BasicAuth()
+	if !ok {
+		s.challenge(w)
+		return "", false
+	}
+	if !s.Limiter.Allowed(r) {
+		s.log.Warn("too many failed sign-ins; refusing", "remote", kosync.ClientIP(r))
+		w.Header().Set("Retry-After", strconv.Itoa(s.Limiter.RetryAfter()))
+		http.Error(w, "too many attempts; try again later", http.StatusTooManyRequests)
+		return "", false
+	}
+	if err := check.CheckPassword(username, password); err != nil {
+		s.Limiter.Failed(r)
+		// Same log-versus-response split as kosync: the operator needs the
+		// attempted username, the client gets nothing to enumerate with.
+		s.log.Info("opds authentication failed",
+			"username", username, "remote", r.RemoteAddr, "err", err)
+		s.challenge(w)
+		return "", false
+	}
+	s.Limiter.Succeeded(r)
+	return username, true
 }
 
 // challenge asks for credentials.
@@ -319,7 +343,14 @@ func (s *Server) handleAcquire(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	s.serveBook(w, r, book)
+}
 
+// serveBook streams a book's file and reports whether the whole of it was
+// written: a plain GET, answered 200, every byte out without a write error.
+// That is as close as a server gets to knowing a download finished, and it is
+// not proof the client kept it, which is why deliveries also take an ack.
+func (s *Server) serveBook(w http.ResponseWriter, r *http.Request, book *library.Book) bool {
 	f, err := os.Open(book.Path)
 	if err != nil {
 		// The index is a cache of what is on disk and can be out of date. A
@@ -327,14 +358,14 @@ func (s *Server) handleAcquire(w http.ResponseWriter, r *http.Request) {
 		// not a server error — the catalog is stale, nothing is broken.
 		s.log.Warn("opds: book missing from disk", "path", book.Path, "err", err)
 		http.Error(w, "not found", http.StatusNotFound)
-		return
+		return false
 	}
 	defer f.Close()
 
 	info, err := f.Stat()
 	if err != nil {
 		s.fail(w, r, err)
-		return
+		return false
 	}
 
 	// Clear the server's write deadline for this response only.
@@ -353,7 +384,10 @@ func (s *Server) handleAcquire(w http.ResponseWriter, r *http.Request) {
 	// ServeContent handles range requests and conditional gets, which is what
 	// lets a download resume. The firmware does not resume, but every other
 	// client does.
-	http.ServeContent(w, r, book.Path, info.ModTime(), f)
+	cw := &countingWriter{ResponseWriter: w}
+	http.ServeContent(cw, r, book.Path, info.ModTime(), f)
+	return r.Method == http.MethodGet && r.Header.Get("Range") == "" &&
+		cw.status() == http.StatusOK && cw.err == nil && cw.n == info.Size()
 }
 
 func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {

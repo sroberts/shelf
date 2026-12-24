@@ -102,6 +102,18 @@ shelf serve
 - Additional server flags: `--open-catalog` disables OPDS password authentication, `--no-opds` disables the catalog endpoint, `--scan` re-indexes the library in the background at startup, and `--port N` listens on `127.0.0.1:N` only (for running behind a proxy; use `--listen` for the LAN).
 - `GET /up` is an unauthenticated healthcheck that answers `200 ok` while the server is running.
 
+### Deliveries
+
+A delivery queues a book for a reader account, so the reader can pick it up on its own without a sync. `shelf deliver BOOK [--account NAME]` queues it, and `shelf deliveries` lists the queue with each book's status: `pending`, `sent` (the reader fetched it but hasn't confirmed it yet), or `delivered`. `shelf deliveries cancel ID` takes one off the queue. The API (`/v1/deliveries`) and MCP (`deliver_to_reader`, `list_deliveries`, `cancel_delivery`) do the same. Only EPUBs can be delivered.
+
+The reader's side is under the catalog, signed in with its reader account, even with `--open-catalog`:
+
+- `GET /opds/deliveries` is an OPDS acquisition feed of that account's unconfirmed deliveries, oldest first.
+- `GET /opds/deliveries/{id}.epub` downloads one.
+- `POST /opds/deliveries/{id}/ack` confirms the reader saved it, which takes it off the feed. The id is the tail of the entry's `<id>`, `urn:shelf:delivery:{id}`.
+
+A delivery stays in the feed until it's confirmed, so a download that was cut off, or one the reader couldn't save, comes back next time. Reader firmware that checks in on its own is being designed in CrossInk; until then any OPDS client signed in with the account can fetch the feed.
+
 ### Web UI
 
 `shelf serve` also serves a web UI at `/`. Open the server's address in a browser and sign in with a shelf account; under Outpost's login gateway you're already signed in. From it you can:

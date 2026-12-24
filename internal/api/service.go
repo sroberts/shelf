@@ -92,6 +92,9 @@ type Service struct {
 	// Reader holds the web reader's positions and highlights; nil turns
 	// them off.
 	Reader ReaderStore
+	// Deliveries is the queue of books waiting for a reader account to
+	// fetch; nil turns deliveries off.
+	Deliveries DeliveryStore
 	// DictDir is where `shelf dict install` puts WordNet; the reader's
 	// Define looks there.
 	DictDir string

@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -360,3 +361,58 @@ func TestE2EUserAddGenerate(t *testing.T) {
 		t.Errorf("--generate with --password: code %d, want a usage error", code)
 	}
 }
+
+// deliver and deliveries go through the same rules as the API: EPUB only,
+// the only account by default, and a book queued twice is queued once.
+func TestE2EDeliveries(t *testing.T) {
+	_, lib, env := parityLibrary(t)
+	run := func(args ...string) (string, string, int) {
+		t.Helper()
+		return runShelfWithEnv(t, env, append([]string{"--library", lib}, args...)...)
+	}
+
+	if _, errOut, code := run("deliver", "Earthsea"); code == 0 || !strings.Contains(errOut, "no reader accounts") {
+		t.Errorf("deliver with no account: code %d, stderr %q", code, errOut)
+	}
+	if strings.Contains(stderrOf(run("deliver", "Earthsea")), "bad request") {
+		t.Error("the CLI should not print the API's status word")
+	}
+	if _, errOut, code := run("user", "add", "--password", "a-long-password", "x4"); code != 0 {
+		t.Fatalf("user add: %d %s", code, errOut)
+	}
+
+	out, errOut, code := run("deliver", "Earthsea", "--json")
+	if code != 0 {
+		t.Fatalf("deliver: %d %s", code, errOut)
+	}
+	rows := jsonLines(t, out)
+	if len(rows) != 1 || rows[0]["queued"] != true {
+		t.Fatalf("deliver output %q", out)
+	}
+	d := rows[0]["delivery"].(map[string]any)
+	if d["account"] != "x4" || d["status"] != "pending" {
+		t.Errorf("delivery = %v", d)
+	}
+
+	if out, _, _ := run("deliver", "Earthsea"); !strings.Contains(out, "already waiting") {
+		t.Errorf("second deliver: %q", out)
+	}
+
+	out, _, code = run("deliveries", "--json")
+	if code != 0 || len(jsonLines(t, out)[0]["deliveries"].([]any)) != 1 {
+		t.Errorf("deliveries: %d %q", code, out)
+	}
+	if out, _, _ := run("deliveries"); !strings.Contains(out, "A Wizard of Earthsea") || !strings.Contains(out, "pending") {
+		t.Errorf("deliveries table: %q", out)
+	}
+
+	id := fmt.Sprint(int64(d["id"].(float64)))
+	if _, errOut, code := run("deliveries", "cancel", id); code != 0 {
+		t.Errorf("cancel: %d %s", code, errOut)
+	}
+	if _, errOut, code := run("deliveries", "cancel", id); code == 0 || !strings.Contains(errOut, "no delivery with id") {
+		t.Errorf("second cancel: %d %q", code, errOut)
+	}
+}
+
+func stderrOf(_ string, stderr string, _ int) string { return stderr }

@@ -1348,6 +1348,192 @@
         }
       }
     },
+    "/v1/deliveries": {
+      "get": {
+        "operationId": "listDeliveries",
+        "summary": "Books queued for reader accounts to fetch when they check in",
+        "description": "Oldest first. A delivery is pending until the reader confirms it saved the book; sent means shelf wrote the whole file and the reader has not yet confirmed it.",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "only this account's; default every account's"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "pending",
+                "sent",
+                "delivered"
+              ]
+            },
+            "description": "pending includes sent; default all"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deliveries"
+                  ],
+                  "properties": {
+                    "deliveries": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Delivery"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createDelivery",
+        "summary": "Queue a book for a reader account",
+        "description": "The reader fetches it from the catalog at /opds/deliveries the next time it checks in. EPUB only: the reader downloads nothing else over the catalog. Queuing a book already waiting changes nothing (200); queuing one already delivered sends it again (201). With no account, it goes to [kosync] user, or to the only account.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "book_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "book_id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "account": {
+                    "type": "string",
+                    "description": "reader account; see the description for the default"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "already queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "delivery",
+                    "queued"
+                  ],
+                  "properties": {
+                    "delivery": {
+                      "$ref": "#/components/schemas/Delivery"
+                    },
+                    "queued": {
+                      "type": "boolean",
+                      "description": "false when the book was already waiting for that account"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "delivery",
+                    "queued"
+                  ],
+                  "properties": {
+                    "delivery": {
+                      "$ref": "#/components/schemas/Delivery"
+                    },
+                    "queued": {
+                      "type": "boolean",
+                      "description": "false when the book was already waiting for that account"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "415": {
+            "description": "the body was not application/json"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/deliveries/{id}": {
+      "delete": {
+        "operationId": "cancelDelivery",
+        "summary": "Take a delivery off the queue",
+        "description": "For one already delivered this only forgets the record; the reader's copy is not touched.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "cancelled"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/v1/books/{id}/read": {
       "get": {
         "operationId": "readInfo",
@@ -2617,7 +2803,8 @@
               "sync",
               "upload",
               "progress",
-              "accounts"
+              "accounts",
+              "deliveries"
             ],
             "properties": {
               "ai": {
@@ -2640,6 +2827,10 @@
               },
               "accounts": {
                 "type": "boolean"
+              },
+              "deliveries": {
+                "type": "boolean",
+                "description": "books can be queued for a reader account to fetch over the catalog"
               }
             }
           }
@@ -2986,6 +3177,70 @@
           "admin": {
             "type": "boolean",
             "description": "also allowed the web UI, API and MCP; set with `shelf user role`. New accounts are reader accounts: the catalog and progress sync."
+          }
+        }
+      },
+      "Delivery": {
+        "type": "object",
+        "required": [
+          "id",
+          "account",
+          "sha256",
+          "title",
+          "source",
+          "status",
+          "enqueued_unix",
+          "attempts",
+          "href"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "account": {
+            "type": "string"
+          },
+          "book_id": {
+            "type": "integer",
+            "description": "absent when the book has left the index since it was queued"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "the title when it was queued"
+          },
+          "source": {
+            "type": "string",
+            "description": "what queued it, e.g. manual"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "sent",
+              "delivered"
+            ]
+          },
+          "enqueued_unix": {
+            "type": "integer"
+          },
+          "sent_unix": {
+            "type": "integer",
+            "description": "last time shelf wrote the whole file to the reader"
+          },
+          "delivered_unix": {
+            "type": "integer",
+            "description": "when the reader confirmed it saved the book"
+          },
+          "attempts": {
+            "type": "integer",
+            "description": "requests for the file, finished or not"
+          },
+          "href": {
+            "type": "string",
+            "description": "where the reader fetches it, e.g. /opds/deliveries/7.epub"
           }
         }
       }

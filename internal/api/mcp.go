@@ -695,4 +695,58 @@ var tools = []tool{
 			return map[string]any{"deleted": a.Name}, nil
 		},
 	},
+	{
+		name: "deliver_to_reader", title: "Send a book to a reader", notIdempotent: true,
+		description: "Queue a book for a reader account. The reader fetches it from the catalog the next time it checks in " +
+			"and confirms it saved it; nothing is pushed to the device. EPUB only. Queuing a book already waiting " +
+			"changes nothing; queuing one already delivered sends it again. With no account, it goes to the configured " +
+			"user, or to the only account.",
+		schema: obj(map[string]any{
+			"book_id": propBookID,
+			"account": map[string]any{"type": "string", "description": "reader account (see list_reader_accounts)"},
+		}, "book_id"),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
+			a, err := decode[struct {
+				BookID  int64  `json:"book_id"`
+				Account string `json:"account"`
+			}](args)
+			if err != nil {
+				return nil, err
+			}
+			return svc.Deliver(a.Account, a.BookID)
+		},
+	},
+	{
+		name: "list_deliveries", title: "List deliveries", readOnly: true,
+		description: "Books queued for reader accounts, oldest first, with each one's status: pending (not yet fetched " +
+			"in full), sent (fetched, not yet confirmed; one stuck here points at the reader), or delivered.",
+		schema: obj(map[string]any{
+			"account": map[string]any{"type": "string", "description": "only this account's; omit for every account"},
+			"status":  map[string]any{"type": "string", "enum": []string{"all", "pending", "sent", "delivered"}, "description": "pending includes sent; default all"},
+		}),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
+			a, err := decode[struct{ Account, Status string }](args)
+			if err != nil {
+				return nil, err
+			}
+			res, err := svc.ListDeliveries(a.Account, a.Status)
+			return map[string]any{"deliveries": res}, err
+		},
+	},
+	{
+		name: "cancel_delivery", title: "Cancel a delivery", destructive: true,
+		description: "Take a delivery off the queue by its id from list_deliveries. For one already delivered this only " +
+			"forgets the record; the book stays on the reader.",
+		schema: obj(map[string]any{"id": map[string]any{"type": "integer", "minimum": 1}}, "id"),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
+			a, err := decode[struct{ ID int64 }](args)
+			if err != nil {
+				return nil, err
+			}
+			if err := svc.CancelDelivery(a.ID); err != nil {
+				return nil, err
+			}
+			return map[string]any{"cancelled": a.ID}, nil
+		},
+	},
 }

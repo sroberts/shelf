@@ -157,11 +157,18 @@ var cmdServe = &command{
 			}
 
 			catalogSrv := opds.NewServer(catalog, logger)
+			// Who is asking is always worked out the same way, so the
+			// deliveries paths know whose queue to serve even when the
+			// rest of the catalog is open.
+			catalogSrv.Identify = identify
+			catalogSrv.Limiter = limiter
 			if !*openCatalog && !cfg.OPDS.Anonymous {
 				catalogSrv.Auth = store
-				catalogSrv.Identify = identify
-				catalogSrv.Limiter = limiter
 			}
+			// Books queued for a reader account, which the reader fetches
+			// when it checks in. Always signed in, open catalog or not.
+			catalogSrv.Deliveries = store
+			catalogSrv.Accounts = store
 
 			root.Handle("/opds", catalogSrv.Handler())
 			root.Handle("/opds/", catalogSrv.Handler())
@@ -216,6 +223,8 @@ var cmdServe = &command{
 			AccountDB: store,
 			Reader:    store,
 			DictDir:   cfg.Paths.DictDir(),
+			// Books queued for the reader to fetch when it checks in.
+			Deliveries: store,
 		}
 		if aiStore != nil {
 			svc.Genres = aiStore

@@ -128,6 +128,25 @@ reader_account = "x4"
 
 With that set, `shelf sync` finds the delivered books the reader saved under `/Shelf` and treats them as already in place. It won't upload a second copy, call them unknown files, or delete them with `--prune`. Auto-delivery also skips books a sync has already put on that reader. A delivered book you delete on the reader is forgotten, not sent again.
 
+### Morning brief
+
+Every morning, `shelf serve` can gather the mail it imported over the last day into one book, the morning brief, and queue it for the reader. Turn it on in `config.toml`:
+
+```toml
+[brief]
+time = "05:30"                  # local time to build it; leave unset to turn the brief off
+timezone = "America/New_York"   # default: the server's time zone
+account = "x4"                  # default: [kosync] user, or the only account
+title = "Morning Brief"         # the date is appended
+lookback = "24h"
+```
+
+Each issue gets a section with its title, its sender, and the summary written when it was imported, or the start of its text if it has none. With an LLM configured (the same `OUTPOST_AI_*` setup the mail summaries use), the brief opens with a short overview of the day. Without one, or if the call fails, it opens with a count of the issues instead. The issues stay in the library under `Mail/`; briefs land under `Briefs/` in the series `Briefs`.
+
+There is one brief per day: a restart doesn't build a second. A day with no mail builds nothing. If shelf starts up to four hours after the brief time, it builds that day's brief straight away. `shelf brief` builds today's brief by hand, which is handy for trying the settings. `--no-deliver` builds it without queuing it.
+
+On a CrossInk reader with scheduled check-in, set **Morning Check** to an hour after the brief time, so the brief is waiting when you pick the reader up.
+
 ### Web UI
 
 `shelf serve` also serves a web UI at `/`. Open the server's address in a browser and sign in with a shelf account; under Outpost's login gateway you're already signed in. From it you can:
@@ -215,12 +234,13 @@ shelf rm BOOK... [--yes] [--dry-run]    Delete books from the index and disk
 shelf import FILE... [--move|--link]    Add files to the library
 shelf convert FILE... [--out DIR]       Convert PDF or TXT to EPUB
 shelf optimize FILE... --profile NAME   Rebuild an EPUB for a device panel
-shelf shelf create|ls|rm|show|add       Manage named shelves
+shelf shelf create|ls|rm|show|add       Manage named shelves (deliver-to SHELF ACCOUNT to auto-deliver)
 shelf devices [--discover]              Find and inspect devices
 shelf devices add NICK --host H         Add a Wi-Fi device to config.toml
 shelf progress [--user U] [--json]      Reading positions, most recent first
 shelf progress clear BOOK... [--yes]    Forget shelf's copy of a reading position
 shelf mail [--json]                     Mail import status
+shelf brief [--account A] [--no-deliver] Build today's morning brief now and queue it
 shelf dict install [--force]            Download the offline English dictionary (WordNet)
 shelf define WORD... [--json]           Look a word or phrase up in that dictionary
 shelf search-in BOOK PHRASE... [--json] Find a phrase inside an EPUB

@@ -198,3 +198,61 @@ func TestSimpleBookMimetypeHasNoExtraField(t *testing.T) {
 		t.Errorf("mimetype has a %d-byte extra field", len(first.Extra))
 	}
 }
+
+func sectionedBook() SimpleBook {
+	b := simpleBook()
+	b.Paragraphs = []string{"Overview."}
+	b.Sections = []Section{
+		{Heading: "First <issue>", Byline: "Sender A", Paragraphs: []string{"Alpha."}},
+		{Heading: "", Paragraphs: []string{"No heading, still printed."}},
+		{Heading: "Third", Paragraphs: []string{"Gamma."}},
+	}
+	return b
+}
+
+func TestWriteSimpleSections(t *testing.T) {
+	f, err := Open(writeSimpleFile(t, sectionedBook()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	var texts []string
+	blocks, err := f.Blocks(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range blocks {
+		texts = append(texts, b.Text)
+	}
+	want := []string{"2026-11-08 New issue in api", "Overview.", "First <issue>", "Sender A", "Alpha.",
+		"No heading, still printed.", "Third", "Gamma."}
+	if strings.Join(texts, "|") != strings.Join(want, "|") {
+		t.Errorf("text blocks\n got %q\nwant %q", texts, want)
+	}
+
+	// The table of contents names the headed sections, each at its anchor.
+	toc := f.TOC()
+	if len(toc) != 1 || toc[0].Title != "2026-11-08 New issue in api" || toc[0].Fragment != "" {
+		t.Fatalf("toc = %+v", toc)
+	}
+	var labels, frags []string
+	for _, e := range toc[0].Children {
+		labels = append(labels, e.Title)
+		frags = append(frags, e.Fragment)
+	}
+	if strings.Join(labels, "|") != "First <issue>|Third" || strings.Join(frags, "|") != "s1|s3" {
+		t.Errorf("toc sections %q at %q", labels, frags)
+	}
+}
+
+func TestEpubCheckValidatesSectionedBook(t *testing.T) {
+	bin, err := exec.LookPath("epubcheck")
+	if err != nil {
+		t.Skip("epubcheck not installed; skipping independent validation")
+	}
+	out, err := exec.Command(bin, writeSimpleFile(t, sectionedBook())).CombinedOutput()
+	if err != nil && (strings.Contains(string(out), "\nERROR") || strings.Contains(string(out), "\nFATAL")) {
+		t.Fatalf("epubcheck rejected the built file:\n%s", out)
+	}
+}

@@ -12,10 +12,10 @@ import "strings"
 //
 // The parser is Expat-based and matches element names by suffix
 // (`strstr(name, ":entry")`), so a namespace prefix is optional throughout. It
-// reads exactly five things per entry: title, author name, id, and the href of
-// an acquisition or navigation link. Everything else in the feed — summary,
-// content, categories, cover images, publication dates — is parsed and
-// discarded. They are still emitted here, because other OPDS clients do use
+// reads five things per entry: title, author name, id, and the href of an
+// acquisition or navigation link, plus one category, the SourceScheme brief
+// marker on deliveries. Everything else in the feed — summary, content, tag
+// categories, cover images, publication dates — is parsed and discarded. They are still emitted here, because other OPDS clients do use
 // them and they cost nothing on the wire that matters.
 
 // MaxEntriesPerFeed is where the firmware stops collecting.

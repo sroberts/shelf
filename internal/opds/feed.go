@@ -95,10 +95,12 @@ type Content struct {
 	Body string `xml:",chardata"`
 }
 
-// Category is an Atom category, used for tags.
+// Category is an Atom category, used for tags and, with a scheme, for the
+// source of a delivery.
 type Category struct {
-	Term  string `xml:"term,attr"`
-	Label string `xml:"label,attr,omitempty"`
+	Scheme string `xml:"scheme,attr,omitempty"`
+	Term   string `xml:"term,attr"`
+	Label  string `xml:"label,attr,omitempty"`
 }
 
 // Time marshals as RFC 3339, which is what Atom requires.

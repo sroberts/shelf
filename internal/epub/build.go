@@ -24,7 +24,19 @@ type SimpleBook struct {
 	Description string
 	Subjects    []string
 	Series      string
-	Paragraphs  []string
+	// Paragraphs open the book, before any section.
+	Paragraphs []string
+	// Sections follow, each under its own heading and listed in the table
+	// of contents. A book with none is built exactly as before.
+	Sections []Section
+}
+
+// Section is one headed part of a SimpleBook.
+type Section struct {
+	Heading string
+	// Byline is a short line under the heading, such as who sent it.
+	Byline     string
+	Paragraphs []string
 }
 
 // WriteSimple writes b as an EPUB 3.
@@ -150,28 +162,70 @@ func xhtmlHead(lang, title string) string {
 }
 
 func buildNav(b SimpleBook) []byte {
-	return []byte(xhtmlHead(b.Language, b.Title) + `<body>
+	var s strings.Builder
+	s.WriteString(xhtmlHead(b.Language, b.Title) + `<body>
   <nav epub:type="toc" id="toc">
     <ol>
-      <li><a href="text.xhtml">` + esc(b.Title) + `</a></li>
+      <li><a href="text.xhtml">` + esc(b.Title) + `</a>`)
+	if sections := headedSections(b); len(sections) > 0 {
+		s.WriteString("\n        <ol>\n")
+		for _, i := range sections {
+			fmt.Fprintf(&s, "          <li><a href=\"text.xhtml#%s\">%s</a></li>\n",
+				sectionID(i), esc(strings.TrimSpace(clean(b.Sections[i].Heading))))
+		}
+		s.WriteString("        </ol>\n      ")
+	}
+	s.WriteString(`</li>
     </ol>
   </nav>
 </body>
 </html>
 `)
+	return []byte(s.String())
 }
+
+// headedSections lists the sections that have a heading, which are the ones
+// the table of contents can name. A section without one still prints.
+func headedSections(b SimpleBook) []int {
+	var out []int
+	for i, sec := range b.Sections {
+		if strings.TrimSpace(clean(sec.Heading)) != "" {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// sectionID is a section's anchor. Positional, so no heading text, which is
+// untrusted, ever lands in an attribute.
+func sectionID(i int) string { return fmt.Sprintf("s%d", i+1) }
 
 func buildText(b SimpleBook) []byte {
 	var s strings.Builder
 	s.WriteString(xhtmlHead(b.Language, b.Title))
 	s.WriteString("<body>\n  <h1>" + esc(b.Title) + "</h1>\n")
-	for _, p := range b.Paragraphs {
-		if p = strings.TrimSpace(clean(p)); p != "" {
-			s.WriteString("  <p>" + esc(p) + "</p>\n")
+	writeParagraphs(&s, b.Paragraphs, "  ")
+	for i, sec := range b.Sections {
+		s.WriteString("  <section id=\"" + sectionID(i) + "\">\n")
+		if h := strings.TrimSpace(clean(sec.Heading)); h != "" {
+			s.WriteString("    <h2>" + esc(h) + "</h2>\n")
 		}
+		if by := strings.TrimSpace(clean(sec.Byline)); by != "" {
+			s.WriteString("    <p><em>" + esc(by) + "</em></p>\n")
+		}
+		writeParagraphs(&s, sec.Paragraphs, "    ")
+		s.WriteString("  </section>\n")
 	}
 	s.WriteString("</body>\n</html>\n")
 	return []byte(s.String())
+}
+
+func writeParagraphs(s *strings.Builder, paragraphs []string, indent string) {
+	for _, p := range paragraphs {
+		if p = strings.TrimSpace(clean(p)); p != "" {
+			s.WriteString(indent + "<p>" + esc(p) + "</p>\n")
+		}
+	}
 }
 
 // clean makes s safe to put in XML: invalid UTF-8 is dropped, and so is every

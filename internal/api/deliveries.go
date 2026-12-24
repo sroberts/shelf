@@ -237,6 +237,16 @@ func (s *Service) CancelDelivery(id int64) error {
 	return nil
 }
 
+// DeliveryAccount is the account a delivery goes to when account is the one
+// asked for: it, else [kosync] user, else the only account.
+func (s *Service) DeliveryAccount(account string) (string, error) {
+	store, err := s.deliveries()
+	if err != nil {
+		return "", err
+	}
+	return s.deliveryAccount(store, account)
+}
+
 // deliveryAccount is the account a delivery goes to: the one named, else
 // [kosync] user, else the only account. Several accounts and no default is
 // a question for the caller, not a guess: the wrong account means a book on

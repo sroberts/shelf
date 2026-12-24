@@ -163,6 +163,37 @@ func TestFirmwareSeesOnlyItsOwnDownloadableDeliveries(t *testing.T) {
 	}
 }
 
+// A morning brief is marked so the reader can file it apart; other
+// deliveries are not.
+func TestFirmwareSeesWhichDeliveryIsABrief(t *testing.T) {
+	f := newDeliveryFixture(t)
+	brief, _, err := f.store.EnqueueDelivery("x4", f.epub.SHA256, f.epub.Title, kosync.DeliverySourceBrief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body := f.do(t, "GET", deliveriesPath, "x4", nil)
+	parsed, err := fwParse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed.books(); len(got) != 1 || !got[0].Brief {
+		t.Fatalf("firmware should see one brief, got %+v", got)
+	}
+
+	if err := f.store.CancelDelivery(brief.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.enqueue(t, "x4", f.epub)
+	_, body = f.do(t, "GET", deliveriesPath, "x4", nil)
+	parsed, err = fwParse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed.books(); len(got) != 1 || got[0].Brief {
+		t.Fatalf("a manual delivery must not be marked a brief, got %+v", got)
+	}
+}
+
 func TestDeliveryStaysQueuedUntilAcknowledged(t *testing.T) {
 	f := newDeliveryFixture(t)
 	d := f.enqueue(t, "x4", f.epub)

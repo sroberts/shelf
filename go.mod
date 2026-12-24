@@ -13,7 +13,7 @@ require (
 	github.com/sroberts/decant v1.1.1
 	golang.org/x/image v0.48.0
 	golang.org/x/term v0.47.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.60.1
 )
 

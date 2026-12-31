@@ -76,6 +76,8 @@ type Features struct {
 	// Deliveries: books can be queued for a reader account, which fetches
 	// them over the catalog, so it needs OPDS on as well.
 	Deliveries bool `json:"deliveries"`
+	// Brief: the morning brief can be set up and built.
+	Brief bool `json:"brief"`
 }
 
 // Me is GET /v1/me.
@@ -146,6 +148,9 @@ var routes = []route{
 	{"GET", "/v1/deliveries", false, (*Server).listDeliveries},
 	{"POST", "/v1/deliveries", false, (*Server).createDelivery},
 	{"DELETE", "/v1/deliveries/{id}", false, (*Server).cancelDelivery},
+	{"GET", "/v1/brief", false, (*Server).getBrief},
+	{"PATCH", "/v1/brief", false, (*Server).patchBrief},
+	{"POST", "/v1/brief/build", false, (*Server).buildBrief},
 	{"GET", "/v1/devices", false, (*Server).listDevices},
 	{"POST", "/v1/devices", false, (*Server).addDevice},
 	{"POST", "/v1/devices/{name}/sync", false, (*Server).startSync},

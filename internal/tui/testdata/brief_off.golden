@@ -1,0 +1,14 @@
+shelf    1 Library    2 Devices    3 Sync    4 Brief                                                       ⣾  loading
+  library is empty — run 'shelf scan'
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Morning brief
+ One book a day from the mail shelf imported, queued for the reader.
+
+   time      off
+   timezone  this machine's
+   account   x4 (default)
+   title     Morning Brief
+   lookback  24h
+ e to change the settings, b to build today's brief now
+
+ k/↑ up • j/↓ down • / filter • space toggle selection • i toggle details • s sync selection • ? help • q quit

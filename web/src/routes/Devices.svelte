@@ -20,6 +20,7 @@
   import Loading from '../components/Loading.svelte';
   import Confirm from '../components/Confirm.svelte';
   import ReaderAccounts from '../components/ReaderAccounts.svelte';
+  import BriefSettings from '../components/BriefSettings.svelte';
 
   const wanted = new URLSearchParams(route.search).get('shelf') || '';
   const blankForm = () => ({ name: '', host: '', root: '' });
@@ -393,6 +394,8 @@
 {/if}
 
 {#if feature('accounts')}<ReaderAccounts />{/if}
+
+{#if feature('brief')}<BriefSettings />{/if}
 
 {#if syncs.length}
   <section class="history" aria-labelledby="history-title">

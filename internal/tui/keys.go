@@ -16,11 +16,12 @@ type KeyMap struct {
 	PageDown key.Binding
 
 	// Screens
-	NextScreen key.Binding
-	PrevScreen key.Binding
-	Library    key.Binding
-	Devices    key.Binding
-	SyncScreen key.Binding
+	NextScreen  key.Binding
+	PrevScreen  key.Binding
+	Library     key.Binding
+	Devices     key.Binding
+	SyncScreen  key.Binding
+	BriefScreen key.Binding
 
 	// Selection
 	Select    key.Binding
@@ -40,6 +41,8 @@ type KeyMap struct {
 	Refresh key.Binding
 	// AddDevice opens the add-device form on the Devices screen.
 	AddDevice key.Binding
+	// BuildBrief builds today's brief, on the Brief screen.
+	BuildBrief key.Binding
 
 	// Book actions on the Library screen. Each applies to the selection, or
 	// to the book under the cursor when nothing is selected (Edit is always
@@ -107,6 +110,10 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("3"),
 			key.WithHelp("3", "sync"),
 		),
+		BriefScreen: key.NewBinding(
+			key.WithKeys("4"),
+			key.WithHelp("4", "brief"),
+		),
 
 		Select: key.NewBinding(
 			// Bubble Tea v2 names the space bar "space" rather than " ".
@@ -159,9 +166,13 @@ func DefaultKeyMap() KeyMap {
 			key.WithKeys("n"),
 			key.WithHelp("n", "add device"),
 		),
+		BuildBrief: key.NewBinding(
+			key.WithKeys("b"),
+			key.WithHelp("b", "build brief"),
+		),
 		Edit: key.NewBinding(
 			key.WithKeys("e"),
-			key.WithHelp("e", "edit metadata"),
+			key.WithHelp("e", "edit"),
 		),
 		AddToShelf: key.NewBinding(
 			key.WithKeys("+"),
@@ -212,9 +223,9 @@ func (k KeyMap) ShortHelp() []key.Binding {
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown},
-		{k.NextScreen, k.PrevScreen, k.Library, k.Devices, k.SyncScreen},
+		{k.NextScreen, k.PrevScreen, k.Library, k.Devices, k.SyncScreen, k.BriefScreen},
 		{k.Select, k.VisualSel, k.SelectAll, k.ClearSel, k.Filter},
-		{k.Detail, k.DetailUp, k.DetailDown, k.Refresh, k.AddDevice},
+		{k.Detail, k.DetailUp, k.DetailDown, k.Refresh, k.AddDevice, k.BuildBrief},
 		{k.Edit, k.AddToShelf, k.RemoveShelf, k.ClearProgress, k.DeleteBook, k.Import},
 		{k.Sync, k.SyncAll, k.Confirm, k.Cancel, k.Help, k.Quit},
 	}

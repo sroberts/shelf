@@ -201,9 +201,15 @@ so REST, MCP and the UI cannot drift apart. The UI's contract is `openapi.json`.
 - **The morning brief (`internal/brief`)** reads mail books by `Identifiers["shelf"]` (`mail:…`)
   and `AddedUnix`, not by series, because routes rename the series. It is keyed by its own
   identifier, `brief:YYYY-MM-DD`, rather than by file hash, because the LLM overview differs run
-  to run. `Build` is idempotent per local day, and `Run` catches up within `brief.CatchUp` of a
-  missed time. The section layout is `epub.SimpleBook.Sections`; a book without sections builds
+  to run. `Build` is idempotent per local day, and `brief.Schedule` catches up within `brief.CatchUp`
+  of a missed time, at start only. The section layout is `epub.SimpleBook.Sections`; a book without sections builds
   byte for byte as before, keeping WriteSimple's determinism promise.
+- **The brief's settings live only in `config.toml`.** `api.BriefService` is what the CLI, TUI, REST
+  and MCP all call. It rereads the file every time and `Run` polls it, so an edit from another process
+  reaches a running `shelf serve`; never cache them. `config.SetBrief` edits lines in place and
+  refuses, leaving the file alone, if the result doesn't load as exactly the change asked for. A
+  build runs in the background past `briefWait`, because an LLM can outlast `shelf serve`'s
+  60-second write timeout.
 
 ## Conventions
 

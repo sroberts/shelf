@@ -188,6 +188,7 @@ input[type='text'],
 input[type='search'],
 input[type='number'],
 input[type='url'],
+input[type='time'],
 select,
 textarea {
   width: 100%;
@@ -251,6 +252,7 @@ textarea:focus {
   input[type='search'],
   input[type='number'],
   input[type='url'],
+  input[type='time'],
   select {
     min-height: max(var(--field-h), 2.75rem);
   }
@@ -274,6 +276,7 @@ textarea:focus {
   input[type='search'],
   input[type='number'],
   input[type='url'],
+  input[type='time'],
   select,
   textarea {
     font-size: max(var(--text-body), 1rem);

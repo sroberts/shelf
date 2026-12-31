@@ -182,6 +182,10 @@ export const api = {
   resetPassword: (name) => request('POST', `/v1/accounts/${seg(name)}/password`, { body: {} }),
   deleteAccount: (name) => request('DELETE', `/v1/accounts/${seg(name)}`),
 
+  brief: () => request('GET', '/v1/brief'),
+  updateBrief: (patch) => request('PATCH', '/v1/brief', { body: patch }),
+  buildBrief: () => request('POST', '/v1/brief/build', { body: {} }),
+
   devices: async () => (await request('GET', '/v1/devices')).devices ?? [],
   addDevice: (device) => request('POST', '/v1/devices', { body: device }),
   sync: (name, opts) => request('POST', `/v1/devices/${seg(name)}/sync`, { body: opts }),

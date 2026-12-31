@@ -83,6 +83,9 @@ type Service struct {
 	// Sync, when set, lets clients list devices and sync to them.
 	Sync *SyncService
 
+	// Brief, when set, configures and builds the morning brief.
+	Brief *BriefService
+
 	// AccountDB holds reader accounts, the ones the e-reader signs in with.
 	AccountDB AccountStore
 

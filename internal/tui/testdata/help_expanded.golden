@@ -1,4 +1,4 @@
-shelf    1 Library    2 Devices    3 Sync                                              no device
+shelf    1 Library    2 Devices    3 Sync    4 Brief                                   no device
   4 books · 4 authors · 1 series · 24.8 MB
  ──────────────────────────────────────────────────────────────────────────────────────────────────
  / to filter                                                        ╭─────────────────────────────╮
@@ -19,4 +19,4 @@ shelf    1 Library    2 Devices    3 Sync                                       
  g      top          1    library        a     select all          ⇧↓ scroll details
  G      bottom       2    devices        A     clear selection     r  refresh
  ctrl+u page up      3    sync           /     filter              n  add device
- ctrl+d page down
+ ctrl+d page down    4    brief                                    b  build brief

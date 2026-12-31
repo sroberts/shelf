@@ -749,4 +749,56 @@ var tools = []tool{
 			return map[string]any{"cancelled": a.ID}, nil
 		},
 	},
+	{
+		name: "get_brief", title: "Morning brief settings", readOnly: true,
+		description: "How the morning brief is set up: one book a day gathering the mail shelf imported, queued for the reader. " +
+			"Returns its settings, the account it goes to, when the next is due, any problem that would stop it, and how the last build went.",
+		schema: obj(map[string]any{}),
+		call: func(_ context.Context, svc *Service, _ json.RawMessage, _ string) (any, error) {
+			if svc.Brief == nil {
+				return nil, badRequest("the morning brief is not available")
+			}
+			return svc.Brief.Status()
+		},
+	},
+	{
+		name: "update_brief", title: "Change the morning brief",
+		description: "Change the morning brief's settings; those left out stay as they are. Saved to config.toml and used from the next brief, with no restart.",
+		schema: obj(map[string]any{
+			"time":     map[string]any{"type": "string", "description": "24-hour local time to build it, such as 05:30; empty turns the daily brief off"},
+			"timezone": map[string]any{"type": "string", "description": "IANA name such as America/New_York; empty for the server's own"},
+			"account":  map[string]any{"type": "string", "description": "reader account it goes to (see list_reader_accounts); empty for the default one"},
+			"title":    map[string]any{"type": "string", "maxLength": maxBriefTitle, "description": "the date is appended; empty for Morning Brief"},
+			"lookback": map[string]any{"type": "string", "description": "how far back it gathers mail, from 1h to 744h, such as 24h"},
+		}),
+		call: func(_ context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
+			p, err := decode[BriefPatch](args)
+			if err != nil {
+				return nil, err
+			}
+			if svc.Brief == nil {
+				return nil, badRequest("the morning brief is not available")
+			}
+			return svc.Brief.Update(p)
+		},
+	},
+	{
+		name: "build_brief", title: "Build today's brief", openWorld: true,
+		description: "Build today's morning brief now and queue it for the reader. There is one a day: a second call finds the first. " +
+			"items 0 with no path means there was no mail. building true means it is still being written; get_brief says how it went.",
+		schema: obj(map[string]any{
+			"no_deliver": map[string]any{"type": "boolean", "description": "build it without queuing it"},
+			"no_ai":      map[string]any{"type": "boolean", "description": "leave out the overview an LLM writes"},
+		}),
+		call: func(ctx context.Context, svc *Service, args json.RawMessage, _ string) (any, error) {
+			opts, err := decode[BriefOptions](args)
+			if err != nil {
+				return nil, err
+			}
+			if svc.Brief == nil {
+				return nil, badRequest("the morning brief is not available")
+			}
+			return svc.Brief.StartBuild(ctx, opts)
+		},
+	},
 }

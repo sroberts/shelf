@@ -162,6 +162,18 @@ func (b Brief) BriefClock() (hour, minute int, loc *time.Location, ok bool, err 
 // Duration wraps time.Duration so TOML can carry human strings like "150ms".
 type Duration struct{ time.Duration }
 
+// Short is the duration as a person writes it: 24h, not 24h0m0s.
+func (d Duration) Short() string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
 // UnmarshalText implements encoding.TextUnmarshaler for TOML decoding.
 func (d *Duration) UnmarshalText(text []byte) error {
 	v, err := time.ParseDuration(string(text))

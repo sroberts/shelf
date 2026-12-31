@@ -889,6 +889,158 @@
         }
       }
     },
+    "/v1/brief": {
+      "get": {
+        "operationId": "getBrief",
+        "summary": "The morning brief's settings, next run and last build",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Brief"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateBrief",
+        "summary": "Change the morning brief's settings",
+        "description": "Settings left out stay as they are. Saved to config.toml and used from the next brief, with no restart.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "time": {
+                    "type": "string",
+                    "description": "24-hour local time to build it, as HH:MM; empty turns the daily brief off"
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "description": "IANA name such as America/New_York; empty means the server's own"
+                  },
+                  "account": {
+                    "type": "string",
+                    "description": "reader account it goes to; empty means the configured user, or the only account"
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "the date is appended; empty means Morning Brief"
+                  },
+                  "lookback": {
+                    "type": "string",
+                    "description": "how far back it gathers mail, as a duration from 1h to 744h"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Brief"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "415": {
+            "description": "the body was not application/json"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/brief/build": {
+      "post": {
+        "operationId": "buildBrief",
+        "summary": "Build today's morning brief now",
+        "description": "There is one brief a day: a second build finds the first and queues it if it was not. An overview written by an LLM can take minutes, so a slow build answers 202 and carries on; GET /v1/brief says how it went.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "no_deliver": {
+                    "type": "boolean",
+                    "description": "build it without queuing it"
+                  },
+                  "no_ai": {
+                    "type": "boolean",
+                    "description": "leave out the overview"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefBuild"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "still building",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefBuild"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "415": {
+            "description": "the body was not application/json"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/v1/devices": {
       "get": {
         "operationId": "listDevices",
@@ -2808,7 +2960,7 @@
               "upload",
               "progress",
               "accounts",
-              "deliveries"
+              "deliveries", "brief"
             ],
             "properties": {
               "ai": {
@@ -2835,7 +2987,7 @@
               "deliveries": {
                 "type": "boolean",
                 "description": "books can be queued for a reader account to fetch over the catalog"
-              }
+              }, "brief": { "type": "boolean", "description": "the morning brief can be set up and built" }
             }
           }
         }
@@ -2912,6 +3064,106 @@
                 }
               }
             }
+          }
+        }
+      },
+      "Brief": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "time",
+          "timezone",
+          "account",
+          "title",
+          "lookback",
+          "building"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "whether one is built each day: whether time is set"
+          },
+          "time": {
+            "type": "string",
+            "description": "24-hour local time to build it, as HH:MM; empty turns the daily brief off"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA name such as America/New_York; empty means the server's own"
+          },
+          "account": {
+            "type": "string",
+            "description": "reader account it goes to; empty means the configured user, or the only account"
+          },
+          "title": {
+            "type": "string",
+            "description": "the date is appended; empty means Morning Brief"
+          },
+          "lookback": {
+            "type": "string",
+            "description": "how far back it gathers mail, as a duration from 1h to 744h"
+          },
+          "delivers_to": {
+            "type": "string",
+            "description": "the account a brief built now would go to"
+          },
+          "problem": {
+            "type": "string",
+            "description": "why a brief can't be built as things stand"
+          },
+          "next_run_unix": {
+            "type": "integer"
+          },
+          "building": {
+            "type": "boolean"
+          },
+          "last": {
+            "$ref": "#/components/schemas/BriefBuild"
+          }
+        }
+      },
+      "BriefBuild": {
+        "type": "object",
+        "required": [
+          "items",
+          "existed",
+          "queued"
+        ],
+        "properties": {
+          "building": {
+            "type": "boolean",
+            "description": "still being built; nothing else is set"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "items": {
+            "type": "integer",
+            "description": "how many issues it gathered; 0 with no path means there was no mail, so no brief"
+          },
+          "path": {
+            "type": "string"
+          },
+          "book_id": {
+            "type": "integer"
+          },
+          "existed": {
+            "type": "boolean",
+            "description": "today's was already in the library"
+          },
+          "queued": {
+            "type": "boolean",
+            "description": "this build queued it for the reader"
+          },
+          "account": {
+            "type": "string"
+          },
+          "finished_unix": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
           }
         }
       },

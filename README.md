@@ -130,7 +130,15 @@ With that set, `shelf sync` finds the delivered books the reader saved under `/S
 
 ### Morning brief
 
-Every morning, `shelf serve` can gather the mail it imported over the last day into one book, the morning brief, and queue it for the reader. Turn it on in `config.toml`:
+Every morning, `shelf serve` can gather the mail it imported over the last day into one book, the morning brief, and queue it for the reader. Set it up wherever you use shelf:
+
+- **Web UI:** **Readers → Morning brief**
+- **TUI:** the **Brief** screen (`4`), then `e` to edit and `b` to build today's now
+- **CLI:** `shelf brief config --time 05:30 --account x4`, or `shelf brief config` to see the settings
+- **MCP:** `get_brief`, `update_brief` and `build_brief`
+- **REST:** `GET` and `PATCH /v1/brief`, and `POST /v1/brief/build`
+
+They all edit the same table in `config.toml`, keeping your comments, and you can edit it by hand too. A running `shelf serve` picks up a change within 30 seconds, with no restart:
 
 ```toml
 [brief]
@@ -143,7 +151,7 @@ lookback = "24h"
 
 Each issue gets a section with its title, its sender, and the summary written when it was imported, or the start of its text if it has none. With an LLM configured (the same `OUTPOST_AI_*` setup the mail summaries use), the brief opens with a short overview of the day. Without one, or if the call fails, it opens with a count of the issues instead. The issues stay in the library under `Mail/`; briefs land under `Briefs/` in the series `Briefs`.
 
-There is one brief per day: a restart doesn't build a second. A day with no mail builds nothing. If shelf starts up to four hours after the brief time, it builds that day's brief straight away. `shelf brief` builds today's brief by hand, which is handy for trying the settings. `--no-deliver` builds it without queuing it.
+There is one brief per day: a restart doesn't build a second. A day with no mail builds nothing. If shelf starts up to four hours after the brief time, it builds that day's brief straight away. Changing the time to one already past today starts it tomorrow. `shelf brief` builds today's brief by hand, which is handy for trying the settings. `--no-deliver` builds it without queuing it.
 
 On a CrossInk reader with scheduled check-in, set **Morning Check** to an hour after the brief time, so the brief is waiting when you pick the reader up.
 
@@ -241,6 +249,7 @@ shelf progress [--user U] [--json]      Reading positions, most recent first
 shelf progress clear BOOK... [--yes]    Forget shelf's copy of a reading position
 shelf mail [--json]                     Mail import status
 shelf brief [--account A] [--no-deliver] Build today's morning brief now and queue it
+shelf brief config [--time HH:MM|off]   Show or change the morning brief's settings
 shelf dict install [--force]            Download the offline English dictionary (WordNet)
 shelf define WORD... [--json]           Look a word or phrase up in that dictionary
 shelf search-in BOOK PHRASE... [--json] Find a phrase inside an EPUB

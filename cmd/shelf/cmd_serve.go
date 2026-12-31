@@ -17,7 +17,6 @@ import (
 
 	"github.com/sroberts/shelf/internal/ai"
 	"github.com/sroberts/shelf/internal/api"
-	"github.com/sroberts/shelf/internal/brief"
 	"github.com/sroberts/shelf/internal/config"
 	"github.com/sroberts/shelf/internal/kosync"
 	"github.com/sroberts/shelf/internal/library"
@@ -341,6 +340,9 @@ var cmdServe = &command{
 			svc.Sync.Push = pushClient
 		}
 		defer svc.Sync.Wait()
+		// The morning brief: its settings, and building one on request.
+		svc.Brief = newBriefService(bgCtx, svc, cfg, aiClient, logger)
+		defer svc.Brief.Wait()
 		apiSrv.Info.Features = api.Features{
 			AI: classifier != nil, Mail: poller != nil, OPDS: catalogPath != "",
 		}
@@ -386,29 +388,11 @@ var cmdServe = &command{
 			bg.Go(func() { poller.Run(bgCtx) })
 		}
 
-		// The morning brief, when [brief] time is set: the last day's mail as
-		// one book, queued for the reader. Set the reader's Morning Check a
-		// little after it.
-		if hour, minute, _, on, _ := cfg.Brief.BriefClock(); on {
-			if b, err := briefBuilder(cfg, db, store, aiClient, logger); err != nil {
-				logger.Error("morning brief is off", "err", err)
-			} else {
-				logger.Info("morning brief scheduled", "time", cfg.Brief.Time, "zone", b.Location.String(), "account", b.Account)
-				bg.Go(func() {
-					b.Run(bgCtx, hour, minute, func(res *brief.Result, err error) {
-						switch {
-						case err != nil:
-							logger.Error("morning brief failed", "err", err)
-						case res.Book == nil:
-							logger.Info("no mail for the morning brief", "day", res.Day)
-						case !res.Existed:
-							logger.Info("morning brief built", "day", res.Day, "issues", res.Items,
-								"path", res.Book.Path, "queued", res.Queued)
-						}
-					})
-				})
-			}
-		}
+		// The morning brief: the last day's mail as one book, queued for the
+		// reader. Always running, and off until a time is set, so turning it
+		// on in the web UI or the TUI needs no restart. Set the reader's
+		// Morning Check a little after it.
+		bg.Go(func() { svc.Brief.Run(bgCtx) })
 
 		errCh := make(chan error, 1)
 		go func() {

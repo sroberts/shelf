@@ -7,6 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sroberts/shelf/internal/ai"
+	"github.com/sroberts/shelf/internal/api"
 	"github.com/sroberts/shelf/internal/tui"
 )
 
@@ -38,7 +40,23 @@ func runTUI(ctx context.Context, a *app) error {
 		"devices", len(cfg.Devices),
 		"graphics", tui.DetectGraphics(cfg.UI.Graphics))
 
-	model := tui.New(ctx, &tui.App{Config: cfg, DB: db, Log: logger})
+	// The brief needs the reader accounts and their queue. A library with no
+	// accounts yet has no progress.db, and looking is no reason to make one.
+	svc := &api.Service{DB: db, DefaultUser: cfg.Kosync.User}
+	if _, err := os.Stat(cfg.Paths.ProgressFile()); err == nil {
+		store, err := a.progressStore()
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		svc.Deliveries = store
+	}
+	briefCtx, stopBrief := context.WithCancel(ctx)
+	briefs := newBriefService(briefCtx, svc, cfg, ai.FromEnv(), logger)
+	defer briefs.Wait()
+	defer stopBrief()
+
+	model := tui.New(ctx, &tui.App{Config: cfg, DB: db, Log: logger, Brief: briefs})
 
 	// The alternate screen and mouse mode are declared by the model's View.
 	program := tea.NewProgram(model, tea.WithContext(ctx))

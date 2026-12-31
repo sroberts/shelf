@@ -416,3 +416,44 @@ func TestE2EDeliveries(t *testing.T) {
 }
 
 func stderrOf(_ string, stderr string, _ int) string { return stderr }
+
+func TestBriefConfigFromTheCLI(t *testing.T) {
+	dir, lib, env := parityLibrary(t)
+	run := func(args ...string) (string, string, int) {
+		return runShelfWithEnv(t, env, append([]string{"--library", lib}, args...)...)
+	}
+	if _, errOut, code := run("user", "add", "--password", "pw", "x4"); code != 0 {
+		t.Fatalf("user add: %d %s", code, errOut)
+	}
+	out, errOut, code := run("brief", "config", "--time", "5:30", "--account", "x4", "--json")
+	if code != 0 {
+		t.Fatalf("brief config: %d %s", code, errOut)
+	}
+	if row := jsonLines(t, compactJSON(t, out))[0]; row["time"] != "05:30" || row["delivers_to"] != "x4" || row["enabled"] != true {
+		t.Errorf("settings = %v", row)
+	}
+	saved, err := os.ReadFile(filepath.Join(dir, "config", "shelf", "config.toml"))
+	if err != nil || !strings.Contains(string(saved), `time = "05:30"`) {
+		t.Errorf("config.toml = %q, %v", saved, err)
+	}
+	if _, errOut, code := run("brief", "config", "--account", "nobody"); code == 0 || !strings.Contains(errOut, "nobody") {
+		t.Errorf("an unknown account: %d %s", code, errOut)
+	}
+	if out, _, code := run("brief", "config", "--time", "off"); code != 0 || !strings.Contains(out, "time      off") {
+		t.Errorf("off: %d %s", code, out)
+	}
+	if out, errOut, code := run("brief"); code != 0 || !strings.Contains(out, "no new mail") {
+		t.Errorf("brief: %d %s%s", code, out, errOut)
+	}
+}
+
+// compactJSON puts one JSON document on one line.
+func compactJSON(t *testing.T, s string) string {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(s), &v); err != nil {
+		t.Fatalf("not JSON: %q: %v", s, err)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}

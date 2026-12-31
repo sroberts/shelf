@@ -247,3 +247,47 @@ func TestNextRunAndCatchUp(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleFollowsItsSettings(t *testing.T) {
+	loc := time.UTC
+	at := func(day, h, m int) time.Time { return time.Date(2026, 12, day, h, m, 0, 0, loc) }
+	type step struct {
+		now    time.Time
+		hour   int
+		on     bool
+		want   bool
+		reason string
+	}
+	for name, steps := range map[string][]step{
+		"started late": {
+			{at(1, 6, 10), 5, true, true, "catches up at start"},
+			{at(1, 6, 11), 5, true, false, "once"},
+			{at(2, 4, 59), 5, true, false, "not yet"},
+			{at(2, 5, 0), 5, true, true, "the next day"},
+			{at(2, 5, 1), 5, true, false, "once a day"},
+		},
+		"started too late": {{at(1, 20, 0), 5, true, false, "past the catch-up"}},
+		"turned on while running": {
+			{at(1, 6, 0), 5, false, false, "off"},
+			{at(1, 6, 1), 5, true, false, "already past today"},
+			{at(2, 5, 0), 5, true, true, "tomorrow"},
+		},
+		"moved": {
+			{at(1, 4, 0), 5, true, false, "not yet"},
+			{at(1, 4, 1), 7, true, false, "moved later"},
+			{at(1, 5, 0), 7, true, false, "the old time"},
+			{at(1, 7, 0), 7, true, true, "the new time"},
+			{at(1, 7, 1), 7, false, false, "off"},
+			{at(2, 7, 0), 7, false, false, "still off"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var s Schedule
+			for _, st := range steps {
+				if got := s.Due(st.now, st.hour, 0, loc, st.on); got != st.want {
+					t.Errorf("%s: due = %v at %s", st.reason, got, st.now.Format("2 15:04"))
+				}
+			}
+		})
+	}
+}

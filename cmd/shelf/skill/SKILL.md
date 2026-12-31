@@ -117,9 +117,12 @@ in the last `[brief] lookback` (default 24h), and queues it for the reader.
 ```sh
 shelf brief --json                      # build today's now; a second run finds it
 shelf brief --no-deliver --no-ai        # build only, without the LLM overview
+shelf brief config --json               # settings, next run, and any problem
+shelf brief config --time 05:30 --account x4   # change them; --time off turns it off
 ```
 
 - One per local day, keyed `urn:shelf:brief:YYYY-MM-DD`, under `Briefs/`.
+- A running `shelf serve` picks up changed settings within 30 seconds.
 - No mail in the window builds nothing (`items: 0`, no `path`).
 
 ## Reading progress

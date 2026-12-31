@@ -21,6 +21,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sroberts/shelf/internal/api"
 	"github.com/sroberts/shelf/internal/config"
 	"github.com/sroberts/shelf/internal/library"
 )
@@ -32,10 +33,11 @@ const (
 	ScreenLibrary Screen = iota
 	ScreenDevices
 	ScreenSync
+	ScreenBrief
 )
 
 // screens is the tab order.
-var screens = []Screen{ScreenLibrary, ScreenDevices, ScreenSync}
+var screens = []Screen{ScreenLibrary, ScreenDevices, ScreenSync, ScreenBrief}
 
 func (s Screen) String() string {
 	switch s {
@@ -45,6 +47,8 @@ func (s Screen) String() string {
 		return "Devices"
 	case ScreenSync:
 		return "Sync"
+	case ScreenBrief:
+		return "Brief"
 	}
 	return "?"
 }
@@ -54,6 +58,8 @@ type App struct {
 	Config *config.Config
 	DB     *library.DB
 	Log    *slog.Logger
+	// Brief sets up and builds the morning brief; nil turns its screen off.
+	Brief *api.BriefService
 }
 
 // Model is the root tea.Model.
@@ -76,6 +82,7 @@ type Model struct {
 	library libraryModel
 	devices devicesModel
 	sync    syncModel
+	brief   briefModel
 
 	// ctx is cancelled on quit. Long-running work watches it, which is what
 	// makes "quit waits for the current upload" true rather than aspirational.
@@ -116,6 +123,7 @@ func New(ctx context.Context, app *App) Model {
 		library: lib,
 		devices: newDevicesModel(app, keys, styles),
 		sync:    newSyncModel(app, keys, styles),
+		brief:   newBriefModel(app, keys, styles),
 	}
 	m.setStyles(styles)
 	return m
@@ -130,6 +138,7 @@ func (m *Model) setStyles(styles Styles) {
 	m.library.setStyles(styles)
 	m.devices.setStyles(styles)
 	m.sync.setStyles(styles)
+	m.brief.setStyles(styles)
 }
 
 // Init starts the initial loads.
@@ -140,6 +149,7 @@ func (m Model) Init() tea.Cmd {
 		tea.RequestBackgroundColor,
 		m.library.load(m.ctx),
 		m.devices.probe(m.ctx),
+		m.brief.load(),
 		m.loadStats(),
 		m.spinner.Tick,
 	)
@@ -259,6 +269,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Matches(msg, m.keys.SyncScreen):
 			m.screen = ScreenSync
 			return m, nil
+		case key.Matches(msg, m.keys.BriefScreen):
+			m.screen = ScreenBrief
+			return m, nil
 		}
 	}
 
@@ -289,6 +302,10 @@ func (m Model) routeToScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			m.sync, cmd = m.sync.Update(m.ctx, msg)
 			cmds = append(cmds, cmd)
+		case ScreenBrief:
+			var cmd tea.Cmd
+			m.brief, cmd = m.brief.Update(m.ctx, msg)
+			cmds = append(cmds, cmd)
 		}
 		return m, tea.Batch(cmds...)
 	}
@@ -299,6 +316,8 @@ func (m Model) routeToScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.devices, cmd = m.devices.Update(m.ctx, msg)
 	cmds = append(cmds, cmd)
 	m.sync, cmd = m.sync.Update(m.ctx, msg)
+	cmds = append(cmds, cmd)
+	m.brief, cmd = m.brief.Update(m.ctx, msg)
 	cmds = append(cmds, cmd)
 
 	return m, tea.Batch(cmds...)
@@ -313,6 +332,8 @@ func (m Model) captureKeys() bool {
 		return m.devices.capturing()
 	case ScreenSync:
 		return m.sync.capturing()
+	case ScreenBrief:
+		return m.brief.capturing()
 	}
 	return false
 }
@@ -405,6 +426,8 @@ func (m Model) body() string {
 		return m.devices.View()
 	case ScreenSync:
 		return m.sync.View()
+	case ScreenBrief:
+		return m.brief.View()
 	}
 	return ""
 }
@@ -428,6 +451,8 @@ func (m Model) contextHint() string {
 		return m.devices.hint()
 	case ScreenSync:
 		return m.sync.hint()
+	case ScreenBrief:
+		return m.brief.hint()
 	}
 	return ""
 }
